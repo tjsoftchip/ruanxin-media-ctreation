@@ -27,6 +27,7 @@ import {
   AudioLines,
   BookOpen,
   BookPlus,
+  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -37,6 +38,7 @@ import {
   Mic2,
   Pause,
   PanelTop,
+  Pencil,
   Play,
   Plus,
   RefreshCw,
@@ -283,6 +285,11 @@ const DEFAULT_API_KEY = "sk-cbpjuoes34akq38omkqz9s08s7h9dxwe7cjshz5824kskliz";
 const DEFAULT_API_ENDPOINT = "https://api.xiaomimimo.com/v1/chat/completions";
 const API_KEY_STORAGE_KEY = "mimo-api-key";
 const API_ENDPOINT_STORAGE_KEY = "mimo-api-endpoint";
+const LLM_BASE_URL_STORAGE_KEY = "mimo-llm-base-url";
+const LLM_API_KEY_STORAGE_KEY = "mimo-llm-api-key";
+const LLM_MODEL_STORAGE_KEY = "mimo-llm-model";
+const DEFAULT_LLM_BASE_URL = "https://api.xiaomimimo.com/v1";
+const DEFAULT_LLM_MODEL = "mimo-v2.5-pro";
 
 const allowedAudioTypes = new Set(["audio/mpeg", "audio/mp3", "audio/mp4", "audio/m4a", "audio/wav", "audio/x-wav", "audio/wave", "video/mp4"]);
 const maxAudioBytes = Math.floor(7.5 * 1024 * 1024);
@@ -316,6 +323,13 @@ function StudioApp() {
   const [topbarCollapsed, setTopbarCollapsed] = useState(false);
   const [showDefaultKeyWarning, setShowDefaultKeyWarning] = useState(true);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<"tts" | "llm">("tts");
+  const [llmBaseUrl, setLlmBaseUrl] = useState<string>(() => localStorage.getItem(LLM_BASE_URL_STORAGE_KEY) || DEFAULT_LLM_BASE_URL);
+  const [llmApiKey, setLlmApiKey] = useState<string>(() => localStorage.getItem(LLM_API_KEY_STORAGE_KEY) || "");
+  const [llmModelName, setLlmModelName] = useState<string>(() => localStorage.getItem(LLM_MODEL_STORAGE_KEY) || DEFAULT_LLM_MODEL);
+  const [availableModels, setAvailableModels] = useState<string[]>([]);
+  const [modelsLoading, setModelsLoading] = useState(false);
+  const [modelsError, setModelsError] = useState<string | null>(null);
   const topbarHoverTimerRef = useRef<number | null>(null);
 
   const autoSaveKey = useMemo(() => {
@@ -463,7 +477,7 @@ function StudioApp() {
         throw new Error(`API 配置加载失败：HTTP ${response.status}`);
       }
 
-      const settings = (await response.json()) as ApiSettingsResponse;
+      const settings = (await response.json()) as ApiSettingsResponse & { llm?: { baseUrl: string; apiKey: string; modelName: string } };
       const localKey = localStorage.getItem(API_KEY_STORAGE_KEY) || "";
       const localEndpoint = localStorage.getItem(API_ENDPOINT_STORAGE_KEY) || "";
       const nextKey = settings.apiKey || localKey || DEFAULT_API_KEY;
@@ -473,6 +487,16 @@ function StudioApp() {
       setApiEndpoint(nextEndpoint);
       setApiKeyInput(nextKey);
       setApiEndpointInput(nextEndpoint);
+
+      // LLM settings
+      if (settings.llm) {
+        const llmKey = settings.llm.apiKey || localStorage.getItem(LLM_API_KEY_STORAGE_KEY) || "";
+        const llmUrl = settings.llm.baseUrl || localStorage.getItem(LLM_BASE_URL_STORAGE_KEY) || DEFAULT_LLM_BASE_URL;
+        const llmModel = settings.llm.modelName || localStorage.getItem(LLM_MODEL_STORAGE_KEY) || DEFAULT_LLM_MODEL;
+        setLlmApiKey(llmKey);
+        setLlmBaseUrl(llmUrl);
+        setLlmModelName(llmModel);
+      }
 
       if (!settings.configured && localKey) {
         void persistApiSettings(localKey, localEndpoint || nextEndpoint);
@@ -490,6 +514,55 @@ function StudioApp() {
     }
   }
 
+  async function saveLlmSettings() {
+    const baseUrl = llmBaseUrl.trim() || DEFAULT_LLM_BASE_URL;
+    const apiKey = llmApiKey.trim();
+    const modelName = llmModelName.trim() || DEFAULT_LLM_MODEL;
+
+    localStorage.setItem(LLM_BASE_URL_STORAGE_KEY, baseUrl);
+    localStorage.setItem(LLM_API_KEY_STORAGE_KEY, apiKey);
+    localStorage.setItem(LLM_MODEL_STORAGE_KEY, modelName);
+    setLlmBaseUrl(baseUrl);
+    setLlmApiKey(apiKey);
+    setLlmModelName(modelName);
+
+    try {
+      await fetch("/api/llm/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ baseUrl, apiKey, modelName })
+      });
+    } catch (error) {
+      console.warn("[settings] failed to persist LLM settings", error);
+    }
+  }
+
+  async function fetchAvailableModels() {
+    setModelsLoading(true);
+    setModelsError(null);
+    try {
+      const baseUrl = llmBaseUrl.trim() || DEFAULT_LLM_BASE_URL;
+      const apiKey = llmApiKey.trim();
+      const response = await fetch("/api/models", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ baseUrl, apiKey })
+      });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error((data as { error?: string }).error || `HTTP ${response.status}`);
+      }
+      const data = (await response.json()) as { models: string[] };
+      setAvailableModels(data.models || []);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "获取模型列表失败";
+      setModelsError(message);
+      setAvailableModels([]);
+    } finally {
+      setModelsLoading(false);
+    }
+  }
+
   function saveApiKey() {
     const trimmedKey = apiKeyInput.trim();
     const trimmedEndpoint = apiEndpointInput.trim();
@@ -504,6 +577,7 @@ function StudioApp() {
       localStorage.removeItem(API_ENDPOINT_STORAGE_KEY);
     }
     void persistApiSettings(trimmedKey, trimmedEndpoint || DEFAULT_API_ENDPOINT);
+    void saveLlmSettings();
     closeApiKeyModal();
     void loadStatus();
   }
@@ -715,6 +789,42 @@ function StudioApp() {
         ...workspace,
         characters: workspace.characters.map((c) => (c.id === charId ? result.character! : c))
       };
+    });
+  }
+
+  async function editAudiobookCharacter(charId: string, formData: FormData) {
+    if (!activeWorkspace || activeWorkspace.type !== "audiobook") throw new Error("工作区状态异常");
+    const workspaceId = activeWorkspace.id;
+    const response = await fetch(`/api/audiobook/${workspaceId}/characters/${charId}`, {
+      method: "PUT",
+      body: formData
+    });
+    const result = (await response.json()) as { character?: AudiobookCharacter; error?: string };
+    if (!response.ok) {
+      throw new Error(result.error || "编辑角色失败");
+    }
+    setActiveWorkspace((workspace) => {
+      if (!workspace || workspace.type !== "audiobook" || workspace.id !== workspaceId) return workspace;
+      return {
+        ...workspace,
+        characters: workspace.characters.map((c) => (c.id === charId ? result.character! : c))
+      };
+    });
+  }
+
+  async function deleteAudiobookCharacter(charId: string) {
+    if (!activeWorkspace || activeWorkspace.type !== "audiobook") return;
+    const workspaceId = activeWorkspace.id;
+    const response = await fetch(`/api/audiobook/${workspaceId}/characters/${charId}`, {
+      method: "DELETE"
+    });
+    const result = (await response.json()) as { characters?: AudiobookCharacter[]; error?: string };
+    if (!response.ok) {
+      throw new Error(result.error || "删除角色失败");
+    }
+    setActiveWorkspace((workspace) => {
+      if (!workspace || workspace.type !== "audiobook" || workspace.id !== workspaceId) return workspace;
+      return { ...workspace, characters: result.characters ?? workspace.characters };
     });
   }
 
@@ -1363,53 +1473,148 @@ function StudioApp() {
             <div className="api-key-modal-header">
               <h3>
                 <Key size={18} />
-                配置 API Key
+                配置 API
               </h3>
               <button className="api-key-modal-close" type="button" onClick={closeApiKeyModal}>
                 <X size={18} />
               </button>
             </div>
+            {/* Tab bar */}
+            <div className="settings-tabs">
+              <button
+                type="button"
+                className={`settings-tab ${settingsTab === "tts" ? "active" : ""}`}
+                onClick={() => setSettingsTab("tts")}
+              >
+                <Mic2 size={14} />
+                TTS 语音合成
+              </button>
+              <button
+                type="button"
+                className={`settings-tab ${settingsTab === "llm" ? "active" : ""}`}
+                onClick={() => setSettingsTab("llm")}
+              >
+                <Sparkles size={14} />
+                LLM 语言模型
+              </button>
+            </div>
             <div className="api-key-modal-body">
-              <p className="api-key-modal-hint">
-                请输入您的 MiMo API Key。可前往{" "}
-                <a href="https://platform.xiaomimimo.com/" target="_blank" rel="noopener noreferrer">
-                  platform.xiaomimimo.com
-                </a>{" "}
-                获取。
-              </p>
-              <input
-                type="text"
-                className="api-key-input"
-                value={apiKeyInput}
-                onChange={(e) => setApiKeyInput(e.target.value)}
-                placeholder="sk-..."
-                spellCheck={false}
-              />
-              {apiKey === DEFAULT_API_KEY && (
-                <p className="api-key-modal-warn">
-                  <AlertTriangle size={14} />
-                  当前使用的默认 Key 不可长期使用，不保证可用性，建议尽快配置自己的密钥。
-                </p>
+              {settingsTab === "tts" ? (
+                <>
+                  <p className="api-key-modal-hint">
+                    请输入您的 MiMo API Key。可前往{" "}
+                    <a href="https://platform.xiaomimimo.com/" target="_blank" rel="noopener noreferrer">
+                      platform.xiaomimimo.com
+                    </a>{" "}
+                    获取。
+                  </p>
+                  <input
+                    type="text"
+                    className="api-key-input"
+                    value={apiKeyInput}
+                    onChange={(e) => setApiKeyInput(e.target.value)}
+                    placeholder="sk-..."
+                    spellCheck={false}
+                  />
+                  {apiKey === DEFAULT_API_KEY && (
+                    <p className="api-key-modal-warn">
+                      <AlertTriangle size={14} />
+                      当前使用的默认 Key 不可长期使用，不保证可用性，建议尽快配置自己的密钥。
+                    </p>
+                  )}
+                  <div className="api-endpoint-section">
+                    <p className="api-key-modal-hint">
+                      API 地址（可选，留空使用默认地址）：
+                    </p>
+                    <input
+                      type="text"
+                      className="api-key-input"
+                      value={apiEndpointInput}
+                      onChange={(e) => setApiEndpointInput(e.target.value)}
+                      placeholder="https://api.xiaomimimo.com/v1/chat/completions"
+                      spellCheck={false}
+                    />
+                    <p className="api-endpoint-hint">
+                      token 套餐计划可使用：https://token-plan-cn.xiaomimimo.com/v1/chat/completions
+                    </p>
+                    <p className="api-endpoint-hint">
+                      非套餐请保持默认
+                    </p>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <p className="api-key-modal-hint">
+                    LLM 模型配置。支持任意 OpenAI 兼容格式的 API。
+                  </p>
+
+                  <label className="api-key-modal-label">Base URL</label>
+                  <input
+                    type="text"
+                    className="api-key-input"
+                    value={llmBaseUrl}
+                    onChange={(e) => setLlmBaseUrl(e.target.value)}
+                    placeholder="https://api.openai.com/v1"
+                    spellCheck={false}
+                  />
+
+                  <label className="api-key-modal-label">API Key（可选，留空使用 TTS Key）</label>
+                  <input
+                    type="text"
+                    className="api-key-input"
+                    value={llmApiKey}
+                    onChange={(e) => setLlmApiKey(e.target.value)}
+                    placeholder="sk-..."
+                    spellCheck={false}
+                  />
+
+                  <label className="api-key-modal-label">Model</label>
+                  <div className="model-select-row">
+                    <div className="model-select-wrapper">
+                      {availableModels.length > 0 ? (
+                        <select
+                          className="api-key-input model-select"
+                          value={llmModelName}
+                          onChange={(e) => setLlmModelName(e.target.value)}
+                        >
+                          {availableModels.map((m) => (
+                            <option key={m} value={m}>{m}</option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          type="text"
+                          className="api-key-input"
+                          value={llmModelName}
+                          onChange={(e) => setLlmModelName(e.target.value)}
+                          placeholder={DEFAULT_LLM_MODEL}
+                          spellCheck={false}
+                        />
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      className="api-key-btn-fetch"
+                      onClick={() => void fetchAvailableModels()}
+                      disabled={modelsLoading}
+                    >
+                      {modelsLoading ? <Loader2 size={14} className="spin" /> : <RefreshCw size={14} />}
+                      {modelsLoading ? "获取中..." : "获取模型"}
+                    </button>
+                  </div>
+                  {modelsError && (
+                    <p className="api-key-modal-warn">
+                      <AlertTriangle size={14} />
+                      {modelsError}
+                    </p>
+                  )}
+                  {availableModels.length > 0 && (
+                    <p className="api-endpoint-hint">
+                      也可直接在上方输入框中手动填写模型名称
+                    </p>
+                  )}
+                </>
               )}
-              <div className="api-endpoint-section">
-                <p className="api-key-modal-hint">
-                  API 地址（可选，留空使用默认地址）：
-                </p>
-                <input
-                  type="text"
-                  className="api-key-input"
-                  value={apiEndpointInput}
-                  onChange={(e) => setApiEndpointInput(e.target.value)}
-                  placeholder="https://api.xiaomimimo.com/v1/chat/completions"
-                  spellCheck={false}
-                />
-                <p className="api-endpoint-hint">
-                  token 套餐计划可使用：https://token-plan-cn.xiaomimimo.com/v1/chat/completions
-                </p>
-                <p className="api-endpoint-hint">
-                  非套餐请保持默认
-                </p>
-              </div>
             </div>
             <div className="api-key-modal-footer">
               <button type="button" className="api-key-btn-cancel" onClick={closeApiKeyModal}>
@@ -1490,6 +1695,8 @@ function StudioApp() {
             onAddChapter={addAudiobookChapter}
             onActivateChapter={(chapterId) => void activateAudiobookChapter(chapterId)}
             onCreateCharacter={createAudiobookCharacter}
+            onEditCharacter={editAudiobookCharacter}
+            onDeleteCharacter={async (charId) => { await deleteAudiobookCharacter(charId); }}
             onAnalyze={analyzeAudiobookCharacters}
             onGenerateVoice={(charId) => void generateCharacterVoice(charId)}
             onDeleteVoice={(charId) => void deleteCharacterVoice(charId)}
@@ -1949,6 +2156,8 @@ function AudiobookConsole({
   onAddChapter,
   onActivateChapter,
   onCreateCharacter,
+  onEditCharacter,
+  onDeleteCharacter,
   onAnalyze,
   onGenerateVoice,
   onDeleteVoice,
@@ -1965,6 +2174,8 @@ function AudiobookConsole({
   onAddChapter: (data: { title: string; novelText: string; characterHints: string }) => Promise<void>;
   onActivateChapter: (chapterId: string) => void;
   onCreateCharacter: (formData: FormData) => Promise<void>;
+  onEditCharacter: (charId: string, formData: FormData) => Promise<void>;
+  onDeleteCharacter: (charId: string) => Promise<void>;
   onAnalyze: () => Promise<void>;
   onGenerateVoice: (charId: string) => void;
   onDeleteVoice: (charId: string) => void;
@@ -1996,6 +2207,14 @@ function AudiobookConsole({
   const [characterAliases, setCharacterAliases] = useState("");
   const [characterVoiceFile, setCharacterVoiceFile] = useState<File | null>(null);
   const [isCreatingCharacter, setIsCreatingCharacter] = useState(false);
+  const [editingCharId, setEditingCharId] = useState<string | null>(null);
+  const [editCharName, setEditCharName] = useState("");
+  const [editCharRoleType, setEditCharRoleType] = useState<AudiobookCharacter["roleType"]>("supporting");
+  const [editCharAliases, setEditCharAliases] = useState("");
+  const [editCharTraits, setEditCharTraits] = useState("");
+  const [editCharDescription, setEditCharDescription] = useState("");
+  const [editCharVoiceFile, setEditCharVoiceFile] = useState<File | null>(null);
+  const [isSavingCharacter, setIsSavingCharacter] = useState(false);
   const productSectionRef = useRef<HTMLDivElement | null>(null);
   const progressTimerRef = useRef<number | null>(null);
   const runningActionRef = useRef<"analyze" | "annotate" | "generate" | null>(null);
@@ -2186,6 +2405,53 @@ function AudiobookConsole({
     }
   }
 
+  function startEditCharacter(char: AudiobookCharacter) {
+    setEditingCharId(char.id);
+    setEditCharName(char.name);
+    setEditCharRoleType(char.roleType);
+    setEditCharAliases(char.aliases.join("、"));
+    setEditCharTraits(char.voiceTraits || char.personality);
+    setEditCharDescription(char.voiceDescription);
+    setEditCharVoiceFile(null);
+  }
+
+  function cancelEditCharacter() {
+    setEditingCharId(null);
+  }
+
+  async function saveEditCharacter() {
+    if (!editingCharId || isSavingCharacter) return;
+    setIsSavingCharacter(true);
+    try {
+      const formData = new FormData();
+      formData.append("name", editCharName.trim());
+      formData.append("roleType", editCharRoleType);
+      formData.append("aliases", editCharAliases);
+      formData.append("voiceTraits", editCharTraits);
+      formData.append("voiceDescription", editCharDescription);
+      formData.append("personality", editCharTraits || editCharDescription);
+      if (editCharVoiceFile) {
+        formData.append("voice", editCharVoiceFile);
+      }
+      await onEditCharacter(editingCharId, formData);
+      setEditingCharId(null);
+    } finally {
+      setIsSavingCharacter(false);
+    }
+  }
+
+  async function handleDeleteCharacter(charId: string, charName: string) {
+    if (!confirm(`确定要删除角色"${charName}"吗？删除后不可恢复。`)) return;
+    try {
+      await onDeleteCharacter(charId);
+      if (editingCharId === charId) {
+        setEditingCharId(null);
+      }
+    } catch (error) {
+      console.error("删除角色失败", error);
+    }
+  }
+
   async function downloadAudiobookProductsZip() {
     if (!allProductsReady) {
       return;
@@ -2356,34 +2622,89 @@ function AudiobookConsole({
 
           <div className="character-grid">
             {workspace.characters.map((char) => (
-              <div key={char.id} className="character-card">
-                <div className="character-info">
-                  <strong>{char.name}</strong>
-                  {char.gender && <span className="char-tag">{char.gender}</span>}
-                  {char.age && <span className="char-tag">{char.age}</span>}
-                  <p className="char-personality">{char.personality}</p>
-                  <p className="char-voice-desc">{char.voiceDescription}</p>
-                  {char.voiceSampleText && <p className="char-voice-sample">试听：{char.voiceSampleText}</p>}
-                </div>
-                <div className="character-voice">
-                  {char.voiceStatus === "ready" && char.voiceDataUrl ? (
-                    <>
-                      <StudioAudioPlayer src={char.voiceDataUrl} />
-                      <button className="icon-button" type="button" onClick={() => void onDeleteVoice(char.id)} title="重新生成">
-                        <Trash2 size={14} />
+              <div key={char.id} className={`character-card${editingCharId === char.id ? " editing" : ""}`}>
+                {editingCharId === char.id ? (
+                  <div className="character-edit-form">
+                    <input value={editCharName} onChange={(e) => setEditCharName(e.target.value)} placeholder="角色名称" disabled={char.isSystem} />
+                    <select value={editCharRoleType} onChange={(e) => setEditCharRoleType(e.target.value as AudiobookCharacter["roleType"])} disabled={char.isSystem}>
+                      <option value="protagonist">主角</option>
+                      <option value="supporting">配角</option>
+                      <option value="narrator">旁白</option>
+                      <option value="custom">自定义</option>
+                    </select>
+                    <input value={editCharAliases} onChange={(e) => setEditCharAliases(e.target.value)} placeholder="别名/称呼，可用逗号分隔" />
+                    <textarea value={editCharTraits} onChange={(e) => setEditCharTraits(e.target.value)} placeholder="性格、身份、声音特点" rows={2} />
+                    <textarea value={editCharDescription} onChange={(e) => setEditCharDescription(e.target.value)} placeholder="音色描述" rows={2} />
+                    <label className="upload-row">
+                      <FileAudio size={14} />
+                      <span>{editCharVoiceFile ? editCharVoiceFile.name : "更换参考音频（可选）"}</span>
+                      <input
+                        type="file"
+                        accept="audio/mpeg,audio/mp3,audio/mp4,audio/m4a,audio/wav,audio/wave,video/mp4"
+                        onChange={(e) => setEditCharVoiceFile(e.target.files?.[0] ?? null)}
+                      />
+                    </label>
+                    <div className="edit-actions">
+                      <button className="run-button" type="button" onClick={() => void saveEditCharacter()} disabled={isSavingCharacter || !editCharName.trim()}>
+                        {isSavingCharacter ? <Loader2 className="spin" size={14} /> : <Check size={14} />}
+                        {isSavingCharacter ? "保存中..." : "保存"}
                       </button>
-                    </>
-                  ) : char.voiceStatus === "generating" ? (
-                    <span className="voice-status generating"><Loader2 className="spin" size={14} /> 生成中...</span>
-                  ) : char.voiceStatus === "error" ? (
-                    <span className="voice-status error">{char.voiceError || "生成失败"}</span>
-                  ) : (
-                    <button className="run-button" type="button" onClick={() => onGenerateVoice(char.id)}>
-                      <AudioLines size={14} />
-                      生成音色
-                    </button>
-                  )}
-                </div>
+                      <button className="icon-button" type="button" onClick={cancelEditCharacter} title="取消">
+                        <X size={14} />
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div className="character-info">
+                      <div className="character-info-header">
+                        <strong>{char.name}</strong>
+                        {!char.isSystem && (
+                          <div className="character-actions">
+                            <button className="icon-button" type="button" onClick={() => startEditCharacter(char)} title="编辑角色">
+                              <Pencil size={13} />
+                            </button>
+                            <button className="icon-button danger" type="button" onClick={() => void handleDeleteCharacter(char.id, char.name)} title="删除角色">
+                              <Trash2 size={13} />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                      {char.gender && <span className="char-tag">{char.gender}</span>}
+                      {char.age && <span className="char-tag">{char.age}</span>}
+                      <p className="char-personality">{char.personality}</p>
+                      <p className="char-voice-desc">{char.voiceDescription}</p>
+                      {char.voiceSampleText && <p className="char-voice-sample">试听：{char.voiceSampleText}</p>}
+                    </div>
+                    <div className="character-voice">
+                      {char.voiceStatus === "ready" && char.voiceDataUrl ? (
+                        <>
+                          <StudioAudioPlayer src={char.voiceDataUrl} />
+                          <button className="icon-button" type="button" onClick={() => void onDeleteVoice(char.id)} title="重新生成">
+                            <Trash2 size={14} />
+                          </button>
+                        </>
+                      ) : char.voiceStatus === "generating" ? (
+                        <span className="voice-status generating"><Loader2 className="spin" size={14} /> 生成中...</span>
+                      ) : char.voiceStatus === "error" ? (
+                        <div className="voice-error-row">
+                          <span className="voice-status error">{char.voiceError || "生成失败"}</span>
+                          <button className="icon-button" type="button" onClick={() => onGenerateVoice(char.id)} title="重试生成">
+                            <RefreshCw size={14} />
+                          </button>
+                          <button className="icon-button" type="button" onClick={() => void onDeleteVoice(char.id)} title="删除音色">
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      ) : (
+                        <button className="run-button" type="button" onClick={() => onGenerateVoice(char.id)}>
+                          <AudioLines size={14} />
+                          生成音色
+                        </button>
+                      )}
+                    </div>
+                  </>
+                )}
               </div>
             ))}
           </div>

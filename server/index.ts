@@ -22,6 +22,8 @@ const allowedMimeTypes = new Set([
   "video/mp4"
 ]);
 const mimoEndpoint = "https://api.xiaomimimo.com/v1/chat/completions";
+const DEFAULT_LLM_BASE_URL = "https://api.xiaomimimo.com/v1";
+const DEFAULT_LLM_MODEL = "mimo-v2.5-pro";
 const dataDir = path.resolve(process.env.MIMO_DATA_DIR || path.join(process.cwd(), "data"));
 const workspacesDir = path.join(dataDir, "workspaces");
 const workspaceFilePath = path.join(dataDir, "workspaces.json");
@@ -112,6 +114,18 @@ type SmartWorkspaceSegment = {
 type ApiSettings = {
   apiKey?: string;
   apiEndpoint?: string;
+};
+
+type LlmSettings = {
+  baseUrl: string;
+  apiKey: string;
+  modelName: string;
+};
+
+type StoredSettings = {
+  apiKey?: string;
+  apiEndpoint?: string;
+  llm: LlmSettings;
 };
 
 // ====== 有声书专用类型 ======
@@ -251,10 +265,12 @@ app.get("/api/status", (_req, res) => {
 app.get("/api/settings", async (_req, res, next) => {
   try {
     const settings = await readApiSettings();
+    const stored = await readStoredSettings();
     res.json({
       apiKey: settings.apiKey ?? process.env.MIMO_API_KEY ?? "",
       apiEndpoint: settings.apiEndpoint ?? mimoEndpoint,
-      configured: Boolean(settings.apiKey || process.env.MIMO_API_KEY)
+      configured: Boolean(settings.apiKey || process.env.MIMO_API_KEY),
+      llm: stored.llm
     });
   } catch (error) {
     next(error);
@@ -276,11 +292,69 @@ app.put("/api/settings", async (req: Request<unknown, unknown, ApiSettings>, res
     };
 
     await writeApiSettings(settings);
+    const stored = await readStoredSettings();
     res.json({
       apiKey: settings.apiKey,
       apiEndpoint: settings.apiEndpoint,
-      configured: true
+      configured: true,
+      llm: stored.llm
     });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.get("/api/llm/settings", async (_req, res, next) => {
+  try {
+    const stored = await readStoredSettings();
+    res.json(stored.llm);
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.put("/api/llm/settings", async (req: Request<unknown, unknown, LlmSettings>, res, next) => {
+  try {
+    const baseUrl = typeof req.body.baseUrl === "string" && req.body.baseUrl.trim() ? req.body.baseUrl.trim() : DEFAULT_LLM_BASE_URL;
+    const apiKey = typeof req.body.apiKey === "string" ? req.body.apiKey.trim() : "";
+    const modelName = typeof req.body.modelName === "string" && req.body.modelName.trim() ? req.body.modelName.trim() : DEFAULT_LLM_MODEL;
+
+    const llm: LlmSettings = { baseUrl, apiKey, modelName };
+    await writeLlmSettings(llm);
+    res.json(llm);
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post("/api/models", async (req, res, next) => {
+  try {
+    const stored = await readStoredSettings();
+    const headerKey = req.headers["x-api-key"];
+    const globalKey = (typeof headerKey === "string" && headerKey.trim()) ? headerKey.trim() : stored.apiKey || process.env.MIMO_API_KEY || "";
+    const baseUrl = (typeof req.body?.baseUrl === "string" && req.body.baseUrl.trim()) ? req.body.baseUrl.trim().replace(/\/+$/, "") : stored.llm.baseUrl.replace(/\/+$/, "");
+    const apiKey = (typeof req.body?.apiKey === "string" && req.body.apiKey.trim()) ? req.body.apiKey.trim() : (stored.llm.apiKey || globalKey);
+    const modelsUrl = `${baseUrl}/models`;
+
+    const response = await fetch(modelsUrl, {
+      method: "GET",
+      headers: {
+        "Authorization": `Bearer ${apiKey}`,
+        "Content-Type": "application/json"
+      }
+    });
+
+    if (!response.ok) {
+      const body = await response.text().catch(() => "");
+      return res.status(response.status).json({
+        error: `获取模型列表失败：HTTP ${response.status}`,
+        details: body.slice(0, 500)
+      });
+    }
+
+    const data = await response.json() as { data?: Array<{ id: string }> };
+    const models = (data.data || []).map((m) => m.id).filter(Boolean);
+    res.json({ models });
   } catch (error) {
     next(error);
   }
@@ -290,8 +364,8 @@ app.post("/api/voice-style/optimize", async (req: Request<unknown, unknown, Voic
   const startedAt = Date.now();
 
   try {
-    const { apiKey, apiEndpoint } = getApiConfig(req);
-    if (!apiKey) {
+    const llm = await getLlmConfig(req);
+    if (!llm.apiKey) {
       return res.status(500).json({
         error: "MIMO_API_KEY is not configured. Copy .env.example to .env and set your key."
       });
@@ -303,7 +377,7 @@ app.post("/api/voice-style/optimize", async (req: Request<unknown, unknown, Voic
     }
 
     const payload = {
-      model: "mimo-v2-flash",
+      model: llm.modelName,
       messages: [
         {
           role: "system",
@@ -327,12 +401,9 @@ app.post("/api/voice-style/optimize", async (req: Request<unknown, unknown, Voic
       temperature: 0.6
     };
 
-    const upstreamResponse = await fetch(apiEndpoint, {
+    const upstreamResponse = await fetch(`${llm.baseUrl}/chat/completions`, {
       method: "POST",
-      headers: {
-        "api-key": apiKey,
-        "Content-Type": "application/json"
-      },
+      headers: buildLlmHeaders(llm.apiKey),
       body: JSON.stringify(payload)
     });
 
@@ -371,8 +442,8 @@ app.post("/api/voice-design/optimize", async (req: Request<unknown, unknown, Voi
   const startedAt = Date.now();
 
   try {
-    const { apiKey, apiEndpoint } = getApiConfig(req);
-    if (!apiKey) {
+    const llm = await getLlmConfig(req);
+    if (!llm.apiKey) {
       return res.status(500).json({
         error: "MIMO_API_KEY is not configured. Copy .env.example to .env and set your key."
       });
@@ -384,7 +455,7 @@ app.post("/api/voice-design/optimize", async (req: Request<unknown, unknown, Voi
     }
 
     const payload: MimoChatPayload = {
-      model: "mimo-v2.5-pro",
+      model: llm.modelName,
       messages: [
         {
           role: "system",
@@ -413,12 +484,9 @@ app.post("/api/voice-design/optimize", async (req: Request<unknown, unknown, Voi
       top_p: 0.9
     };
 
-    const upstreamResponse = await fetch(apiEndpoint, {
+    const upstreamResponse = await fetch(`${llm.baseUrl}/chat/completions`, {
       method: "POST",
-      headers: {
-        "api-key": apiKey,
-        "Content-Type": "application/json"
-      },
+      headers: buildLlmHeaders(llm.apiKey),
       body: JSON.stringify(payload)
     });
 
@@ -552,15 +620,15 @@ app.post("/api/workspaces/smart", upload.single("voice"), async (req: Request, r
       return res.status(400).json({ error: "Script must include at least one paragraph. Use ---- to separate paragraphs." });
     }
 
-    const { apiKey, apiEndpoint } = getApiConfig(req);
-    if (!apiKey) {
+    const llm = await getLlmConfig(req);
+    if (!llm.apiKey) {
       return res.status(500).json({
         error: "MIMO_API_KEY is not configured. Copy .env.example to .env and set your key."
       });
     }
 
     const payload: MimoChatPayload = {
-      model: "mimo-v2.5-pro",
+      model: llm.modelName,
       messages: [
         {
           role: "system",
@@ -578,12 +646,9 @@ app.post("/api/workspaces/smart", upload.single("voice"), async (req: Request, r
       top_p: 0.9
     };
 
-    const upstreamResponse = await fetch(apiEndpoint, {
+    const upstreamResponse = await fetch(`${llm.baseUrl}/chat/completions`, {
       method: "POST",
-      headers: {
-        "api-key": apiKey,
-        "Content-Type": "application/json"
-      },
+      headers: buildLlmHeaders(llm.apiKey),
       body: JSON.stringify(payload)
     });
 
@@ -728,12 +793,12 @@ app.post("/api/audiobook", async (req, res, next) => {
       return res.status(400).json({ error: "小说原文不能为空。" });
     }
 
-    const { apiKey, apiEndpoint } = getApiConfig(req);
-    if (!apiKey) {
+    const llm = await getLlmConfig(req);
+    if (!llm.apiKey) {
       return res.status(500).json({ error: "MIMO_API_KEY is not configured." });
     }
 
-    const segmentedTexts = await segmentAudiobookText(novelText, apiKey, apiEndpoint);
+    const segmentedTexts = await segmentAudiobookText(novelText, llm);
     const segments: AudiobookSegment[] = segmentedTexts.map((text: string, index: number) => ({
       id: `seg-${Date.now().toString(36)}-${index}`,
       text,
@@ -793,13 +858,13 @@ app.post("/api/audiobook/:id/chapters", async (req, res, next) => {
       return res.status(400).json({ error: "小说原文不能为空。" });
     }
 
-    const { apiKey, apiEndpoint } = getApiConfig(req);
-    if (!apiKey) {
+    const llm = await getLlmConfig(req);
+    if (!llm.apiKey) {
       return res.status(500).json({ error: "MIMO_API_KEY is not configured." });
     }
 
     const now = new Date().toISOString();
-    const segmentedTexts = await segmentAudiobookText(novelText, apiKey, apiEndpoint);
+    const segmentedTexts = await segmentAudiobookText(novelText, llm);
     const chapter: AudiobookChapter = {
       id: createId("chapter"),
       title: String(req.body?.title || `章节 ${workspace.chapters.length + 1}`),
@@ -849,11 +914,11 @@ app.put("/api/audiobook/:id/chapters/:chapterId", async (req, res, next) => {
     }
 
     if (shouldResegment) {
-      const { apiKey, apiEndpoint } = getApiConfig(req);
-      if (!apiKey) {
+      const llm = await getLlmConfig(req);
+      if (!llm.apiKey) {
         return res.status(500).json({ error: "MIMO_API_KEY is not configured." });
       }
-      const segmentedTexts = await segmentAudiobookText(nextNovelText, apiKey, apiEndpoint);
+      const segmentedTexts = await segmentAudiobookText(nextNovelText, llm);
       chapter.novelText = nextNovelText;
       chapter.segments = segmentedTexts.map((text: string, index: number) => ({
         id: `seg-${Date.now().toString(36)}-${index}`,
@@ -1028,8 +1093,8 @@ app.post("/api/audiobook/:id/characters/analyze", async (req, res, next) => {
       return res.status(404).json({ error: "有声书工作区不存在。" });
     }
 
-    const { apiKey, apiEndpoint } = getApiConfig(req);
-    if (!apiKey) {
+    const llm = await getLlmConfig(req);
+    if (!llm.apiKey) {
       return res.status(500).json({ error: "MIMO_API_KEY is not configured." });
     }
     const chapter = getActiveAudiobookChapter(workspace);
@@ -1059,20 +1124,14 @@ ${chapter.novelText}
 
 请分析出场人物并生成音色描述。`;
 
-    const payload: MimoChatPayload = {
-      model: "mimo-v2-omni",
-      messages: [
+    const payload = buildLlmPayload(llm.modelName, [
         { role: "system", content: systemPrompt },
         { role: "user", content: userMessage }
-      ],
-      temperature: 0.35,
-      top_p: 0.9,
-      thinking: { type: "disabled" }
-    };
+      ], { temperature: 0.35, top_p: 0.9 });
 
-    const upstreamResponse = await fetch(apiEndpoint, {
+    const upstreamResponse = await fetch(`${llm.baseUrl}/chat/completions`, {
       method: "POST",
-      headers: { "api-key": apiKey, "Content-Type": "application/json" },
+      headers: buildLlmHeaders(llm.apiKey),
       body: JSON.stringify(payload)
     });
 
@@ -1182,6 +1241,8 @@ app.post("/api/audiobook/:id/characters/:charId/voice", async (req, res, next) =
       return res.status(500).json({ error: "MIMO_API_KEY is not configured." });
     }
 
+    const llm = await getLlmConfig(req);
+
     if (character.voiceMode === "cloned" && character.referenceAudioDataUrl) {
       const updatedCharacter = await updateAudiobookCharacter(req.params.id, req.params.charId, (target) => {
         target.voiceDataUrl = character.referenceAudioDataUrl || target.voiceDataUrl;
@@ -1199,7 +1260,7 @@ app.post("/api/audiobook/:id/characters/:charId/voice", async (req, res, next) =
 
     let optimizedVoiceDescription: string;
     try {
-      optimizedVoiceDescription = await optimizeAudiobookCharacterVoiceDescription(character, apiKey, apiEndpoint);
+      optimizedVoiceDescription = await optimizeAudiobookCharacterVoiceDescription(character, llm);
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : "音色描述优化失败";
       const updatedCharacter = await updateAudiobookCharacter(req.params.id, req.params.charId, (target) => {
@@ -1216,7 +1277,7 @@ app.post("/api/audiobook/:id/characters/:charId/voice", async (req, res, next) =
       });
     }
 
-    const testText = await generateAudiobookCharacterVoiceSampleText(workspace, character, apiKey, apiEndpoint);
+    const testText = await generateAudiobookCharacterVoiceSampleText(workspace, character, llm);
     const payload: MimoVoiceDesignPayload = {
       model: "mimo-v2.5-tts-voicedesign",
       messages: [
@@ -1265,6 +1326,33 @@ app.post("/api/audiobook/:id/characters/:charId/voice", async (req, res, next) =
   }
 });
 
+app.delete("/api/audiobook/:id/characters/:charId", async (req, res, next) => {
+  try {
+    const store = await readWorkspaceStore();
+    const workspace = store.workspaces.find((w) => w.id === req.params.id);
+    if (!workspace || workspace.type !== "audiobook") {
+      return res.status(404).json({ error: "有声书工作区不存在。" });
+    }
+
+    const character = workspace.characters.find((c) => c.id === req.params.charId);
+    if (!character) {
+      return res.status(404).json({ error: "角色不存在。" });
+    }
+
+    if (character.isSystem) {
+      return res.status(400).json({ error: "系统角色（旁白）不可删除。" });
+    }
+
+    workspace.characters = workspace.characters.filter((c) => c.id !== req.params.charId);
+    workspace.updatedAt = new Date().toISOString();
+    await writeWorkspaceStore(store);
+
+    res.json({ characters: workspace.characters });
+  } catch (error) {
+    next(error);
+  }
+});
+
 app.delete("/api/audiobook/:id/characters/:charId/voice", async (req, res, next) => {
   try {
     const store = await readWorkspaceStore();
@@ -1298,8 +1386,8 @@ app.post("/api/audiobook/:id/annotate", async (req, res, next) => {
       return res.status(404).json({ error: "有声书工作区不存在。" });
     }
 
-    const { apiKey, apiEndpoint } = getApiConfig(req);
-    if (!apiKey) {
+    const llm = await getLlmConfig(req);
+    if (!llm.apiKey) {
       return res.status(500).json({ error: "MIMO_API_KEY is not configured." });
     }
 
@@ -1328,20 +1416,14 @@ ${segmentList}
 
 请为每段标注角色和朗读情绪。`;
 
-    const payload: MimoChatPayload = {
-      model: "mimo-v2.5-pro",
-      messages: [
+    const payload = buildLlmPayload(llm.modelName, [
         { role: "system", content: systemPrompt },
         { role: "user", content: userMessage }
-      ],
-      temperature: 0.35,
-      top_p: 0.9,
-      thinking: { type: "disabled" }
-    };
+      ], { temperature: 0.35, top_p: 0.9 });
 
-    const upstreamResponse = await fetch(apiEndpoint, {
+    const upstreamResponse = await fetch(`${llm.baseUrl}/chat/completions`, {
       method: "POST",
-      headers: { "api-key": apiKey, "Content-Type": "application/json" },
+      headers: buildLlmHeaders(llm.apiKey),
       body: JSON.stringify(payload)
     });
 
@@ -1853,12 +1935,9 @@ function extractMessageContent(value: unknown): string | null {
 
 async function optimizeAudiobookCharacterVoiceDescription(
   character: AudiobookCharacter,
-  apiKey: string,
-  apiEndpoint: string
+  llm: LlmSettings
 ): Promise<string> {
-  const payload: MimoChatPayload = {
-    model: "mimo-v2.5-pro",
-    messages: [
+  const payload = buildLlmPayload(llm.modelName, [
       {
         role: "system",
         content: [
@@ -1883,15 +1962,11 @@ async function optimizeAudiobookCharacterVoiceDescription(
           `当前音色描述：${character.voiceDescription || "未提供"}`
         ].join("\n")
       }
-    ],
-    temperature: 0.2,
-    top_p: 0.8,
-    thinking: { type: "disabled" }
-  };
+    ], { temperature: 0.2, top_p: 0.8 });
 
-  const upstreamResponse = await fetch(apiEndpoint, {
+  const upstreamResponse = await fetch(`${llm.baseUrl}/chat/completions`, {
     method: "POST",
-    headers: { "api-key": apiKey, "Content-Type": "application/json" },
+    headers: buildLlmHeaders(llm.apiKey),
     body: JSON.stringify(payload)
   });
 
@@ -1914,14 +1989,11 @@ async function optimizeAudiobookCharacterVoiceDescription(
 async function generateAudiobookCharacterVoiceSampleText(
   workspace: StoredAudiobookWorkspace,
   character: AudiobookCharacter,
-  apiKey: string,
-  apiEndpoint: string
+  llm: LlmSettings
 ): Promise<string> {
   const context = getCharacterNovelContext(workspace.novelText, character.name);
   const fallbackText = buildFallbackVoiceSampleText(workspace, character);
-  const payload: MimoChatPayload = {
-    model: "mimo-v2.5-pro",
-    messages: [
+  const payload = buildLlmPayload(llm.modelName, [
       {
         role: "system",
         content: [
@@ -1957,16 +2029,12 @@ async function generateAudiobookCharacterVoiceSampleText(
           "请生成该角色的试听台词。"
         ].join("\n")
       }
-    ],
-    temperature: 0.55,
-    top_p: 0.9,
-    thinking: { type: "disabled" }
-  };
+    ], { temperature: 0.55, top_p: 0.9 });
 
   try {
-    const { response: upstreamResponse, text: responseText } = await fetchTextWithTimeout(apiEndpoint, {
+    const { response: upstreamResponse, text: responseText } = await fetchTextWithTimeout(`${llm.baseUrl}/chat/completions`, {
       method: "POST",
-      headers: { "api-key": apiKey, "Content-Type": "application/json" },
+      headers: buildLlmHeaders(llm.apiKey),
       body: JSON.stringify(payload)
     }, 45000);
     if (!upstreamResponse.ok) {
@@ -2056,10 +2124,8 @@ function getChoiceCount(value: unknown): number {
   return Array.isArray(choices) ? choices.length : 0;
 }
 
-async function segmentAudiobookText(novelText: string, apiKey: string, apiEndpoint: string): Promise<string[]> {
-  const payload: MimoChatPayload = {
-    model: "mimo-v2.5-pro",
-    messages: [
+async function segmentAudiobookText(novelText: string, llm: LlmSettings): Promise<string[]> {
+  const payload = buildLlmPayload(llm.modelName, [
       {
         role: "system",
         content: [
@@ -2091,15 +2157,11 @@ async function segmentAudiobookText(novelText: string, apiKey: string, apiEndpoi
         role: "user",
         content: `请切分下面的小说原文：\n\n${novelText}`
       }
-    ],
-    temperature: 0.1,
-    top_p: 0.8,
-    thinking: { type: "disabled" }
-  };
+    ], { temperature: 0.1, top_p: 0.8 });
 
-  const upstreamResponse = await fetch(apiEndpoint, {
+  const upstreamResponse = await fetch(`${llm.baseUrl}/chat/completions`, {
     method: "POST",
-    headers: { "api-key": apiKey, "Content-Type": "application/json" },
+    headers: buildLlmHeaders(llm.apiKey),
     body: JSON.stringify(payload)
   });
 
@@ -2512,6 +2574,11 @@ async function writeWorkspaceStoreNow(store: WorkspaceStore): Promise<void> {
   await writeJsonFile(path.join(workspacesDir, "index.json"), index);
 }
 
+async function writeSingleWorkspaceNow(workspace: StoredWorkspace): Promise<void> {
+  const filePath = path.join(workspacesDir, `${workspace.id}.json`);
+  await writeJsonFile(filePath, workspace);
+}
+
 async function writeJsonFile(filePath: string, data: unknown): Promise<void> {
   const tempPath = `${filePath}.${process.pid}.${Date.now()}.${workspaceWriteSequence++}.tmp`;
   await writeFile(tempPath, JSON.stringify(data, null, 2), "utf-8");
@@ -2537,8 +2604,105 @@ async function readApiSettings(): Promise<ApiSettings> {
 }
 
 async function writeApiSettings(settings: ApiSettings): Promise<void> {
+  const existing = await readStoredSettings();
+  const merged: StoredSettings = {
+    ...existing,
+    ...normalizeApiSettings(settings)
+  };
   await mkdir(dataDir, { recursive: true });
-  await writeJsonFile(settingsFilePath, normalizeApiSettings(settings));
+  await writeJsonFile(settingsFilePath, merged);
+}
+
+async function readStoredSettings(): Promise<StoredSettings> {
+  try {
+    const raw = await readFile(settingsFilePath, "utf-8");
+    return normalizeStoredSettings(JSON.parse(raw));
+  } catch (error) {
+    const code = typeof error === "object" && error && "code" in error ? (error as { code?: string }).code : "";
+    if (code === "ENOENT") {
+      return { llm: { baseUrl: DEFAULT_LLM_BASE_URL, apiKey: "", modelName: DEFAULT_LLM_MODEL } };
+    }
+    throw error;
+  }
+}
+
+async function writeLlmSettings(llm: LlmSettings): Promise<void> {
+  const existing = await readStoredSettings();
+  const merged: StoredSettings = { ...existing, llm };
+  await mkdir(dataDir, { recursive: true });
+  await writeJsonFile(settingsFilePath, merged);
+}
+
+function normalizeStoredSettings(value: unknown): StoredSettings {
+  if (!value || typeof value !== "object") {
+    return { llm: { baseUrl: DEFAULT_LLM_BASE_URL, apiKey: "", modelName: DEFAULT_LLM_MODEL } };
+  }
+
+  const candidate = value as Record<string, unknown>;
+  const apiKey = typeof candidate.apiKey === "string" ? candidate.apiKey.trim() : "";
+  const apiEndpoint = typeof candidate.apiEndpoint === "string" ? candidate.apiEndpoint.trim() : "";
+
+  const llmRaw = candidate.llm;
+  let llm: LlmSettings;
+  if (llmRaw && typeof llmRaw === "object") {
+    const l = llmRaw as Record<string, unknown>;
+    llm = {
+      baseUrl: typeof l.baseUrl === "string" && l.baseUrl.trim() ? l.baseUrl.trim() : DEFAULT_LLM_BASE_URL,
+      apiKey: typeof l.apiKey === "string" ? l.apiKey.trim() : "",
+      modelName: typeof l.modelName === "string" && l.modelName.trim() ? l.modelName.trim() : DEFAULT_LLM_MODEL
+    };
+  } else {
+    llm = { baseUrl: DEFAULT_LLM_BASE_URL, apiKey: "", modelName: DEFAULT_LLM_MODEL };
+  }
+
+  return {
+    ...(apiKey ? { apiKey } : {}),
+    ...(apiEndpoint ? { apiEndpoint } : {}),
+    llm
+  };
+}
+
+function getLlmConfig(req: { headers: Record<string, string | string[] | undefined> }): Promise<LlmSettings> {
+  return (async () => {
+    const stored = await readStoredSettings();
+    // LLM apiKey: use dedicated LLM key first, then fall back to header/global key
+    const headerKey = req.headers["x-api-key"];
+    const globalKey = (typeof headerKey === "string" && headerKey.trim()) ? headerKey.trim() : stored.apiKey || process.env.MIMO_API_KEY || "";
+    const llmKey = stored.llm.apiKey || globalKey;
+    return {
+      baseUrl: stored.llm.baseUrl,
+      apiKey: llmKey,
+      modelName: stored.llm.modelName
+    };
+  })();
+}
+
+function isMimoModel(modelName: string): boolean {
+  return modelName.startsWith("mimo-");
+}
+
+function buildLlmPayload(
+  modelName: string,
+  messages: Array<{ role: "system" | "user" | "assistant"; content: string }>,
+  options?: { temperature?: number; top_p?: number }
+): MimoChatPayload {
+  const payload: MimoChatPayload = {
+    model: modelName,
+    messages,
+    ...options
+  };
+  if (isMimoModel(modelName)) {
+    payload.thinking = { type: "disabled" };
+  }
+  return payload;
+}
+
+function buildLlmHeaders(apiKey: string): Record<string, string> {
+  return {
+    "api-key": apiKey,
+    "Authorization": `Bearer ${apiKey}`,
+    "Content-Type": "application/json"
+  };
 }
 
 function normalizeApiSettings(value: unknown): ApiSettings {
@@ -2597,9 +2761,11 @@ async function updateAudiobookCharacter(
   update: (character: AudiobookCharacter, workspace: StoredAudiobookWorkspace) => void
 ): Promise<AudiobookCharacter> {
   const operation = workspaceWriteQueue.then(async () => {
-    const store = await readWorkspaceStoreNow();
-    const workspace = store.workspaces.find((w) => w.id === workspaceId);
-    if (!workspace || workspace.type !== "audiobook") {
+    // 直接读取单个 workspace 文件，避免加载所有 workspace
+    const filePath = path.join(workspacesDir, `${workspaceId}.json`);
+    const raw = await readFile(filePath, "utf-8");
+    const workspace = normalizeStoredWorkspace(JSON.parse(raw));
+    if (workspace.type !== "audiobook") {
       throw Object.assign(new Error("Audiobook workspace not found."), { status: 404 });
     }
 
@@ -2610,7 +2776,7 @@ async function updateAudiobookCharacter(
 
     update(character, workspace);
     workspace.updatedAt = new Date().toISOString();
-    await writeWorkspaceStoreNow(store);
+    await writeSingleWorkspaceNow(workspace);
     return { ...character };
   });
 
@@ -2660,7 +2826,7 @@ async function fetchTextWithTimeout(
 }
 
 async function generateAudiobookProductsInBatches(workspaceId: string, apiKey: string, apiEndpoint: string): Promise<void> {
-  const batchSize = 20;
+  const batchSize = 3;
 
   while (true) {
     const batch = await updateAudiobookProducts(workspaceId, (workspace) => {
@@ -2749,14 +2915,19 @@ async function getAudiobookCharacterSnapshot(workspaceId: string, characterId: s
     return null;
   }
 
-  const store = await readWorkspaceStore();
-  const workspace = store.workspaces.find((w) => w.id === workspaceId);
-  if (!workspace || workspace.type !== "audiobook") {
+  // 直接读取单个 workspace 文件，避免加载所有 workspace
+  const filePath = path.join(workspacesDir, `${workspaceId}.json`);
+  try {
+    const raw = await readFile(filePath, "utf-8");
+    const workspace = normalizeStoredWorkspace(JSON.parse(raw));
+    if (workspace.type !== "audiobook") {
+      return null;
+    }
+    const character = workspace.characters.find((item) => item.id === characterId);
+    return character ? { ...character } : null;
+  } catch {
     return null;
   }
-
-  const character = workspace.characters.find((item) => item.id === characterId);
-  return character ? { ...character } : null;
 }
 
 async function updateAudiobookProduct(
@@ -2780,9 +2951,11 @@ async function updateAudiobookProduct(
 
 async function updateAudiobookProducts<T>(workspaceId: string, update: (workspace: StoredAudiobookWorkspace) => T): Promise<T> {
   const operation = workspaceWriteQueue.then(async () => {
-    const store = await readWorkspaceStoreNow();
-    const workspace = store.workspaces.find((w) => w.id === workspaceId);
-    if (!workspace || workspace.type !== "audiobook") {
+    // 直接读取单个 workspace 文件，避免加载所有 workspace
+    const filePath = path.join(workspacesDir, `${workspaceId}.json`);
+    const raw = await readFile(filePath, "utf-8");
+    const workspace = normalizeStoredWorkspace(JSON.parse(raw));
+    if (workspace.type !== "audiobook") {
       throw Object.assign(new Error("Audiobook workspace not found."), { status: 404 });
     }
 
@@ -2790,7 +2963,7 @@ async function updateAudiobookProducts<T>(workspaceId: string, update: (workspac
     const chapter = getActiveAudiobookChapter(workspace);
     syncAudiobookWorkspaceFromChapter(workspace, chapter);
     workspace.updatedAt = new Date().toISOString();
-    await writeWorkspaceStoreNow(store);
+    await writeSingleWorkspaceNow(workspace);
     return result;
   });
 

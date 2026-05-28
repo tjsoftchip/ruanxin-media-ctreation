@@ -1201,6 +1201,97 @@ a.stash-round-action:hover {
   word-break: break-all;
 }
 
+/* Settings tabs */
+.settings-tabs {
+  display: flex;
+  border-bottom: 1px solid rgba(197, 164, 93, 0.18);
+  margin: 0 28px;
+}
+
+.settings-tab {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: none;
+  border: none;
+  color: #8a8268;
+  font-size: 13px;
+  padding: 10px 0;
+  cursor: pointer;
+  border-bottom: 2px solid transparent;
+  transition: color 0.2s, border-color 0.2s;
+}
+
+.settings-tab:hover {
+  color: #c5a45d;
+}
+
+.settings-tab.active {
+  color: #c5a45d;
+  border-bottom-color: #c5a45d;
+}
+
+.api-key-modal-label {
+  display: block;
+  margin: 14px 0 4px;
+  font-size: 12px;
+  color: #a09880;
+  font-weight: 500;
+}
+
+.api-key-modal-label:first-of-type {
+  margin-top: 4px;
+}
+
+.model-select-row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.model-select-wrapper {
+  flex: 1;
+  min-width: 0;
+}
+
+.model-select-wrapper select.api-key-input {
+  -webkit-appearance: none;
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23a09880' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  padding-right: 32px;
+  cursor: pointer;
+}
+
+.api-key-btn-fetch {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  background: rgba(197, 164, 93, 0.12);
+  border: 1px solid rgba(197, 164, 93, 0.25);
+  color: #c5a45d;
+  font-size: 12px;
+  padding: 8px 14px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.2s, border-color 0.2s;
+  flex-shrink: 0;
+}
+
+.api-key-btn-fetch:hover:not(:disabled) {
+  background: rgba(197, 164, 93, 0.22);
+  border-color: rgba(197, 164, 93, 0.45);
+}
+
+.api-key-btn-fetch:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .smart-progress {
   margin: 12px 0 4px;
 }
@@ -1415,6 +1506,74 @@ a.stash-round-action:hover {
   gap: 10px;
 }
 
+.character-card.editing {
+  border-color: rgba(197, 164, 93, 0.5);
+}
+
+.character-info-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.character-info-header strong {
+  color: #efe7cf;
+  font-size: 15px;
+}
+
+.character-actions {
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.character-card:hover .character-actions {
+  opacity: 1;
+}
+
+.character-actions .icon-button.danger:hover {
+  color: #e07060;
+}
+
+.character-edit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.character-edit-form input,
+.character-edit-form select,
+.character-edit-form textarea {
+  width: 100%;
+  padding: 6px 10px;
+  border: 1px solid rgba(197, 164, 93, 0.2);
+  border-radius: 6px;
+  background: rgba(30, 28, 22, 0.8);
+  color: #efe7cf;
+  font-size: 13px;
+  outline: none;
+  font-family: inherit;
+}
+
+.character-edit-form input:focus,
+.character-edit-form select:focus,
+.character-edit-form textarea:focus {
+  border-color: rgba(197, 164, 93, 0.5);
+}
+
+.character-edit-form textarea {
+  resize: vertical;
+  min-height: 40px;
+}
+
+.edit-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .character-info strong {
   color: #efe7cf;
   font-size: 15px;
@@ -1472,6 +1631,21 @@ a.stash-round-action:hover {
 
 .voice-status.error {
   color: #e07060;
+}
+
+.voice-error-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.voice-error-row .voice-status {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .phase-advance {
