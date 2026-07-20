@@ -265,7 +265,7 @@ const nodeCatalog: Record<
   prompt: {
     label: "提示词",
     description: "要生成成音频的文本内容",
-    defaultData: () => ({ title: "提示词", text: "今天我们完成了铸光音频工作站的第一条生成链路，现在用这段声音检查相似度、节奏和情绪表现。" })
+    defaultData: () => ({ title: "提示词", text: "今天我们完成了软芯媒体创作的第一条生成链路，现在用这段声音检查相似度、节奏和情绪表现。" })
   },
   voiceClone: {
     label: "音频克隆",
@@ -273,7 +273,7 @@ const nodeCatalog: Record<
     defaultData: () => ({
       title: "音频克隆",
       instruction: "自然、清晰、略带播客讲述感，语速中等，语气友好但不过分夸张。",
-      text: "今天我们完成了铸光音频工作站的第一条生成链路，现在用这段声音检查相似度、节奏和情绪表现。"
+      text: "今天我们完成了软芯媒体创作的第一条生成链路，现在用这段声音检查相似度、节奏和情绪表现。"
     })
   },
   voiceDesign: {
@@ -1617,8 +1617,8 @@ function StudioApp() {
         }}
       >
         <div className="brand-block">
-          <span className="brand-kicker">ZHUGUANG AUDIO WORKSTATION</span>
-          <h1>铸光音频工作站</h1>
+          <span className="brand-kicker">RUANXIN MEDIA CREATION</span>
+          <h1>软芯媒体创作</h1>
         </div>
         <div className="topbar-actions">
           <StatusPill apiKey={apiKey} onOpenModal={openApiKeyModal} />
@@ -2954,6 +2954,61 @@ function AudiobookConsole({
   const productSectionRef = useRef<HTMLDivElement | null>(null);
   const progressTimerRef = useRef<number | null>(null);
   const runningActionRef = useRef<"analyze" | "annotate" | "generate" | null>(null);
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const [previewIndex, setPreviewIndex] = useState(-1);
+  const [previewQueue, setPreviewQueue] = useState<string[]>([]);
+  const [previewProductIds, setPreviewProductIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    const audio = previewAudioRef.current;
+    if (previewIndex < 0 || previewIndex >= previewQueue.length || !audio) return;
+    audio.src = previewQueue[previewIndex];
+    audio.play().catch(() => setPreviewIndex(-1));
+  }, [previewIndex, previewQueue]);
+
+  async function startChapterPreview() {
+    if (previewIndex >= 0) return;
+    const ready = workspace.products.filter((p) => p.status === "ready");
+    if (ready.length === 0) return;
+    const urls: string[] = [];
+    const ids: string[] = [];
+    for (const product of ready) {
+      let url = product.audioDataUrl;
+      if (!url || url.startsWith("file://")) {
+        url = await onLoadProductAudio(workspace.id, product.id) ?? "";
+      }
+      if (url) { urls.push(url); ids.push(product.id); }
+    }
+    if (urls.length === 0) return;
+    setPreviewQueue(urls);
+    setPreviewProductIds(ids);
+    setPreviewIndex(0);
+  }
+
+  function stopChapterPreview() {
+    const audio = previewAudioRef.current;
+    if (audio) { audio.pause(); audio.src = ""; }
+    setPreviewIndex(-1);
+    setPreviewQueue([]);
+    setPreviewProductIds([]);
+  }
+
+  function handlePreviewEnded() {
+    if (previewIndex < 0) return;
+    const next = previewIndex + 1;
+    if (next < previewQueue.length) {
+      setPreviewIndex(next);
+    } else {
+      stopChapterPreview();
+    }
+  }
+
+  useEffect(() => {
+    return () => {
+      const audio = previewAudioRef.current;
+      if (audio) { audio.pause(); audio.src = ""; }
+    };
+  }, []);
 
   const allVoicesReady = workspace.characters.length > 0 && workspace.characters.every((c) => c.voiceStatus === "ready");
   const hasAnnotations = workspace.segments.some((s) => s.characterId || s.characterName);
@@ -3247,8 +3302,7 @@ function AudiobookConsole({
       }
 
       let audioDataUrl = product.audioDataUrl;
-      if (!audioDataUrl) {
-        // 按需加载音频数据
+      if (!audioDataUrl || audioDataUrl.startsWith("file://")) {
         const loaded = await onLoadProductAudio(workspace.id, product.id);
         if (!loaded) {
           continue;
@@ -3282,8 +3336,7 @@ function AudiobookConsole({
       }
 
       let audioDataUrl = product.audioDataUrl;
-      if (!audioDataUrl) {
-        // 按需加载音频数据
+      if (!audioDataUrl || audioDataUrl.startsWith("file://")) {
         const loaded = await onLoadProductAudio(workspace.id, product.id);
         if (!loaded) {
           continue;
@@ -3322,8 +3375,7 @@ function AudiobookConsole({
       const dataUrls: string[] = [];
       for (const product of chapterProducts) {
         let audioDataUrl = product.audioDataUrl;
-        if (!audioDataUrl) {
-          // 按需加载音频数据
+        if (!audioDataUrl || audioDataUrl.startsWith("file://")) {
           const loaded = await onLoadProductAudio(workspace.id, product.id);
           if (!loaded) {
             continue;
@@ -3769,10 +3821,16 @@ function AudiobookConsole({
                   </>
                 )}
                 {workspace.chapters.some((ch) => ch.products.some((p) => p.status === "ready")) && (
-                  <button className="run-button secondary" type="button" onClick={() => void mergeAndDownloadAllChapters()} title="合并所有章节的音频，每章一个 WAV，打包为 ZIP">
-                    <Archive size={14} />
-                    全章合并
-                  </button>
+                  <>
+                    <button className="run-button" type="button" onClick={() => void mergeAndDownloadAllChapters()} title="合并所有章节的音频，每章一个 WAV，打包为 ZIP">
+                      <Archive size={14} />
+                      全章合并
+                    </button>
+                    <button className="run-button" type="button" onClick={previewIndex >= 0 ? () => stopChapterPreview() : () => void startChapterPreview()} title="顺序播放当前章节所有音频">
+                      {previewIndex >= 0 ? <X size={14} /> : <Play size={14} />}
+                      {previewIndex >= 0 ? `停止试听 ${previewIndex + 1}/${previewQueue.length}` : "全章试听"}
+                    </button>
+                  </>
                 )}
                 <button
                   className="run-button"
@@ -3786,8 +3844,9 @@ function AudiobookConsole({
               </div>
             </div>
             <div className="product-list">
+              <audio ref={previewAudioRef} onEnded={handlePreviewEnded} />
               {workspace.products.map((prod, index) => (
-                <div key={prod.id} className="product-item">
+                <div key={prod.id} className={`product-item${previewProductIds.includes(prod.id) ? " previewing" : ""}${previewProductIds.indexOf(prod.id) === previewIndex ? " previewing-active" : ""}`}>
                   <div className="product-info">
                     <span className="product-index">#{index + 1}</span>
                     <span className="product-char">{prod.characterName}</span>

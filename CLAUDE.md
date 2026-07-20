@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-铸光创作工作站 — 一站式 AI 创作平台，支持三种工作模式：
+软芯媒体创作 — 一站式 AI 创作平台，支持三种工作模式：
 
 1. **小说创作 (Novel)** — 从灵感构思到完整小说的 6 步工作流：灵感 → 世界观 → 角色 → 大纲 → 章节 → 写作。支持流式 AI 写作、知识库注入、Prompt 模板选择、Token 用量显示、选中文本编辑、批量生成、情感标注、摘要提取、导出 TXT。
 2. **有声书生成 (Audiobook)** — 小说→有声书流水线：文本分段 → 角色分析 → 音色生成 → 情感标注 → 批量 TTS 合成。

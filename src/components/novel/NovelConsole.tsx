@@ -40,7 +40,7 @@ interface NovelConsoleProps {
   customPrompts?: PromptTemplate[];
   onPatch: (updates: Partial<StoredNovelWorkspace>) => void;
   onSave: () => void;
-  onExportToAudiobook: () => void;
+  onExportToAudiobook: () => Promise<void>;
 }
 
 interface StepDef {

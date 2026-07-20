@@ -1453,9 +1453,10 @@ app.post("/api/audiobook/:id/chapters/:chapterId/activate", async (req, res, nex
 
 app.post("/api/audiobook/:id/characters", upload.single("voice"), async (req: Request, res: Response, next: NextFunction) => {
   try {
+    const workspaceId = String(req.params.id);
     let workspace: StoredWorkspace;
     try {
-      workspace = await readSingleWorkspace(req.params.id);
+      workspace = await readSingleWorkspace(workspaceId);
     } catch (error) {
       const code = typeof error === "object" && error && "code" in error ? (error as { code?: string }).code : "";
       if (code === "ENOENT") {
@@ -1482,7 +1483,7 @@ app.post("/api/audiobook/:id/characters", upload.single("voice"), async (req: Re
     if (req.file && voiceMime) {
       const rawDataUrl = `data:${voiceMime};base64,${req.file.buffer.toString("base64")}`;
       const tempId = `ref-${Date.now().toString(36)}`;
-      referenceAudioDataUrl = await saveAudioToFile(req.params.id, tempId, rawDataUrl);
+      referenceAudioDataUrl = await saveAudioToFile(workspaceId, tempId, rawDataUrl);
     }
     const rawRoleType = String(req.body?.roleType || "");
     const requestedRoleType: AudiobookCharacter["roleType"] | "" =
@@ -4945,14 +4946,6 @@ function normalizeStoredWorkspace(raw: Record<string, unknown>): StoredWorkspace
             updatedAt: String(raw.updatedAt || "")
           }, "章节 1")
         ];
-    for (const chapter of chapters) {
-      for (const product of chapter.products) {
-        if (product.status === "generating") {
-          product.status = "error";
-          product.error = "生成被中断，请重试";
-        }
-      }
-    }
     const activeChapterId = String(raw.activeChapterId || chapters[0]?.id || "");
     const activeChapter = chapters.find((chapter) => chapter.id === activeChapterId) ?? chapters[0];
     const characters = ensureNarratorCharacter(Array.isArray(raw.characters) ? raw.characters as AudiobookCharacter[] : []);
