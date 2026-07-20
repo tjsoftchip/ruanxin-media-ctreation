@@ -26,6 +26,7 @@ const DEFAULT_LLM_BASE_URL = "https://api.xiaomimimo.com/v1";
 const DEFAULT_LLM_MODEL = "mimo-v2.5-pro";
 const dataDir = path.resolve(process.env.MIMO_DATA_DIR || path.join(process.cwd(), "data"));
 const workspacesDir = path.join(dataDir, "workspaces");
+const audioFilesDir = path.join(dataDir, "audio");
 const workspaceFilePath = path.join(dataDir, "workspaces.json");
 const settingsFilePath = path.join(dataDir, "settings.json");
 const audiobookProductTimeoutMs = 60000;
@@ -71,6 +72,8 @@ type MimoChatPayload = {
 type AudiobookSegmentationItem = {
   speaker?: unknown;
   text?: unknown;
+  emotion?: unknown;
+  isSoundEffect?: unknown;
 };
 
 type MimoResponse = {
@@ -122,10 +125,18 @@ type LlmSettings = {
   modelName: string;
 };
 
+type StoredPromptTemplate = {
+  id: string;
+  category: string;
+  name: string;
+  content: string;
+};
+
 type StoredSettings = {
   apiKey?: string;
   apiEndpoint?: string;
   llm: LlmSettings;
+  prompts?: StoredPromptTemplate[];
 };
 
 // ====== 有声书专用类型 ======
@@ -159,7 +170,9 @@ type AudiobookSegment = {
   characterId: string | null;
   characterName: string;
   emotion: string;
+  style?: string;
   isAutoAnnotated: boolean;
+  isSoundEffect?: boolean;
 };
 
 type AudiobookProduct = {
@@ -175,6 +188,7 @@ type AudiobookProduct = {
   elapsedMs?: number;
   createdAt: string;
   synthesisMethod: "voiceClone" | "voiceDesign";
+  isSoundEffect?: boolean;
 };
 
 type AudiobookChapter = {
@@ -217,7 +231,101 @@ type StoredAudiobookWorkspace = {
   chapters: AudiobookChapter[];
 };
 
-type StoredWorkspace = StoredBoardWorkspace | StoredAudiobookWorkspace;
+// ====== 小说创作类型 ======
+
+type NovelCharacterVoiceConfig = {
+  mode: "design" | "clone";
+  voiceDescription?: string;
+  referenceAudio?: string;
+  referenceAudioFileName?: string;
+  referenceAudioMimeType?: string;
+  voiceSample?: string;
+  defaultStyle?: string;
+  defaultTags?: string[];
+};
+
+type NovelCharacter = {
+  id: string;
+  name: string;
+  gender: string;
+  age: string;
+  role: string;
+  personality: string;
+  background: string;
+  relationships: string;
+  appearance: string;
+  distinctiveFeatures: string;
+  occupation: string;
+  motivation: string;
+  strengths: string;
+  weaknesses: string;
+  characterArc: string;
+  factionId?: string;
+  homeLocationId?: string;
+  currentLocationId?: string;
+  voiceConfig?: NovelCharacterVoiceConfig;
+};
+
+type NovelSegment = {
+  id: string;
+  type: "narration" | "dialogue";
+  speaker: string;
+  characterId?: string;
+  text: string;
+  emotion?: string;
+  style?: string;
+  tags?: string[];
+  chapterId: string;
+  order: number;
+  sceneDescription?: string;
+  locationId?: string;
+  cameraDirection?: string;
+};
+
+type NovelChapter = {
+  id: string;
+  title: string;
+  summary: string;
+  content: string;
+  contentSummary?: string;
+  order: number;
+  segments?: NovelSegment[];
+};
+
+type NarratorStyle = {
+  mode: "design" | "clone";
+  voiceDescription?: string;
+  referenceAudio?: string;
+  voiceSample?: string;
+  defaultStyle?: string;
+  defaultTags?: string[];
+};
+
+type NovelProject = {
+  id: string;
+  title: string;
+  type: "novel";
+  inspiration: string;
+  intro: string;
+  characters: NovelCharacter[];
+  outline: string;
+  chapters: NovelChapter[];
+  narratorStyle?: NarratorStyle;
+  segments?: NovelSegment[];
+  createdAt: string;
+  updatedAt: string;
+};
+
+type StoredNovelWorkspace = {
+  id: string;
+  type: "novel";
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+  novelProject: NovelProject;
+};
+
+type StoredWorkspace = StoredBoardWorkspace | StoredAudiobookWorkspace | StoredNovelWorkspace;
 
 type WorkspaceStore = {
   activeWorkspaceId: string | null;
@@ -226,10 +334,19 @@ type WorkspaceStore = {
 
 type WorkspaceIndexItem = {
   id: string;
-  type: "board" | "audiobook";
+  type: "board" | "audiobook" | "novel";
   name: string;
   createdAt: string;
   updatedAt: string;
+  // 轻量统计信息，避免 list 接口加载完整 workspace
+  characterCount?: number;
+  segmentCount?: number;
+  chapterCount?: number;
+  wordCount?: number;
+  nodeCount?: number;
+  edgeCount?: number;
+  stashCount?: number;
+  phase?: string;
 };
 
 type WorkspaceIndex = {
@@ -327,6 +444,60 @@ app.put("/api/llm/settings", async (req: Request<unknown, unknown, LlmSettings>,
   }
 });
 
+// ====== 提示词管理 API ======
+
+app.get("/api/prompts", async (_req, res, next) => {
+  try {
+    const stored = await readStoredSettings();
+    res.json(stored.prompts || []);
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.put("/api/prompts", async (req: Request<unknown, unknown, StoredPromptTemplate[]>, res, next) => {
+  try {
+    const prompts = Array.isArray(req.body) ? req.body : [];
+    // 验证每个模板
+    const valid = prompts.filter((p) => {
+      if (!p || typeof p !== "object") return false;
+      return typeof p.id === "string" && typeof p.category === "string" && typeof p.name === "string" && typeof p.content === "string";
+    });
+    const stored = await readStoredSettings();
+    const merged: StoredSettings = { ...stored, prompts: valid };
+    await mkdir(dataDir, { recursive: true });
+    await writeJsonFile(settingsFilePath, merged);
+    res.json(valid);
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post("/api/prompts/reset", async (_req, res, next) => {
+  try {
+    const stored = await readStoredSettings();
+    const merged: StoredSettings = { ...stored, prompts: [] };
+    await mkdir(dataDir, { recursive: true });
+    await writeJsonFile(settingsFilePath, merged);
+    res.json([]);
+  } catch (error) {
+    next(error);
+  }
+});
+
+/** 从设置中获取指定类别的自定义提示词，找不到返回 null */
+async function getCustomPrompt(category: string, promptId?: string): Promise<string | null> {
+  const stored = await readStoredSettings();
+  const prompts = stored.prompts || [];
+  if (promptId) {
+    const found = prompts.find((p) => p.id === promptId && p.category === category);
+    if (found) return found.content;
+  }
+  // 没有指定 id 则返回该类别的第一个自定义模板
+  const found = prompts.find((p) => p.category === category);
+  return found ? found.content : null;
+}
+
 app.post("/api/models", async (req, res, next) => {
   try {
     const stored = await readStoredSettings();
@@ -360,6 +531,137 @@ app.post("/api/models", async (req, res, next) => {
   }
 });
 
+/** LLM 聊天代理 — 供小说创作模块的 AI 功能使用 */
+app.post("/api/llm/chat", async (req, res, next) => {
+  try {
+    const llm = await getLlmConfig(req);
+    if (!llm.apiKey) {
+      return res.status(500).json({ error: "LLM API Key 未配置。" });
+    }
+
+    const messages = req.body?.messages;
+    if (!Array.isArray(messages) || messages.length === 0) {
+      return res.status(400).json({ error: "messages 不能为空。" });
+    }
+
+    const temperature = typeof req.body?.temperature === "number" ? req.body.temperature : 0.7;
+    const maxTokens = typeof req.body?.maxTokens === "number" ? req.body.maxTokens : undefined;
+    const modelOverride = typeof req.body?.model === "string" && req.body.model.trim() ? req.body.model.trim() : undefined;
+
+    const payload = buildLlmPayload(
+      modelOverride || llm.modelName,
+      messages,
+      { temperature }
+    );
+    if (maxTokens) {
+      (payload as Record<string, unknown>).max_tokens = maxTokens;
+    }
+
+    let upstreamResponse;
+    try {
+      upstreamResponse = await fetch(`${llm.baseUrl}/chat/completions`, {
+        method: "POST",
+        headers: buildLlmHeaders(llm.apiKey),
+        body: JSON.stringify(payload)
+      });
+    } catch (fetchError) {
+      const detail = fetchError instanceof Error ? fetchError.message : String(fetchError);
+      return res.status(502).json({ error: `无法连接LLM服务 (${llm.baseUrl})`, details: detail });
+    }
+
+    const responseText = await upstreamResponse.text();
+    if (!upstreamResponse.ok) {
+      return res.status(upstreamResponse.status).json({ error: "LLM调用失败", details: responseText });
+    }
+
+    const parsed = parseJson(responseText) as MimoResponse & { usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number } };
+    const content = parsed?.choices?.[0]?.message?.content || "";
+    const usage = parsed?.usage;
+    res.json({
+      content,
+      tokens: usage ? {
+        prompt: usage.prompt_tokens ?? 0,
+        completion: usage.completion_tokens ?? 0,
+        total: usage.total_tokens ?? 0
+      } : undefined,
+      raw: parsed
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/** LLM 流式聊天代理 — 供写作编辑器使用 */
+app.post("/api/llm/chat/stream", async (req, res, next) => {
+  try {
+    const llm = await getLlmConfig(req);
+    if (!llm.apiKey) {
+      return res.status(500).json({ error: "LLM API Key 未配置。" });
+    }
+
+    const messages = req.body?.messages;
+    if (!Array.isArray(messages) || messages.length === 0) {
+      return res.status(400).json({ error: "messages 不能为空。" });
+    }
+
+    const temperature = typeof req.body?.temperature === "number" ? req.body.temperature : 0.7;
+    const modelOverride = typeof req.body?.model === "string" && req.body.model.trim() ? req.body.model.trim() : undefined;
+
+    const payload: Record<string, unknown> = {
+      model: modelOverride || llm.modelName,
+      messages,
+      temperature,
+      stream: true
+    };
+    if (isMimoModel(modelOverride || llm.modelName)) {
+      payload.thinking = { type: "disabled" };
+    }
+
+    let upstreamResponse;
+    try {
+      upstreamResponse = await fetch(`${llm.baseUrl}/chat/completions`, {
+        method: "POST",
+        headers: buildLlmHeaders(llm.apiKey),
+        body: JSON.stringify(payload)
+      });
+    } catch (fetchError) {
+      const detail = fetchError instanceof Error ? fetchError.message : String(fetchError);
+      return res.status(502).json({ error: `无法连接LLM服务 (${llm.baseUrl})`, details: detail });
+    }
+
+    if (!upstreamResponse.ok) {
+      const body = await upstreamResponse.text().catch(() => "");
+      return res.status(upstreamResponse.status).json({ error: "LLM调用失败", details: body });
+    }
+
+    // 流式转发 SSE
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-cache");
+    res.setHeader("Connection", "keep-alive");
+
+    const reader = upstreamResponse.body?.getReader();
+    if (!reader) {
+      res.end();
+      return;
+    }
+
+    const decoder = new TextDecoder();
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const chunk = decoder.decode(value, { stream: true });
+        res.write(chunk);
+      }
+    } catch {
+      // 流中断
+    }
+    res.end();
+  } catch (error) {
+    next(error);
+  }
+});
+
 app.post("/api/voice-style/optimize", async (req: Request<unknown, unknown, VoiceStyleOptimizePayload>, res, next) => {
   const startedAt = Date.now();
 
@@ -376,26 +678,34 @@ app.post("/api/voice-style/optimize", async (req: Request<unknown, unknown, Voic
       return res.status(400).json({ error: "Voice style text is required." });
     }
 
+    const customPrompt = await getCustomPrompt("voice-style-optimize");
+    const defaultUserContent = [
+      "请优化下面的语音风格描述：",
+      "",
+      "要求：",
+      "1. 只保留三个核心要素：情感、语气、语速。",
+      "2. 不要补充其他内容，精炼表达。",
+      "3. 控制在 15 字左右。",
+      "",
+      `用户原文：${style}`
+    ].join("\n");
+
+    const userContent = customPrompt
+      ? customPrompt.replace(/\{style\}/g, style)
+      : defaultUserContent;
+
     const payload = {
       model: llm.modelName,
       messages: [
         {
           role: "system",
-          content:
-            "你是专业的 TTS 语音风格提示词编辑。你的任务是把用户的语音风格描述优化为简短精炼的导演文本。只输出优化后的提示词，不要解释，不要使用 Markdown。"
+          content: customPrompt
+            ? "只输出优化后的提示词，不要解释，不要使用 Markdown。"
+            : "你是专业的 TTS 语音风格提示词编辑。你的任务是把用户的语音风格描述优化为简短精炼的导演文本。只输出优化后的提示词，不要解释，不要使用 Markdown。"
         },
         {
           role: "user",
-          content: [
-            "请优化下面的语音风格描述：",
-            "",
-            "要求：",
-            "1. 只保留三个核心要素：情感、语气、语速。",
-            "2. 不要补充其他内容，精炼表达。",
-            "3. 控制在 15 字左右。",
-            "",
-            `用户原文：${style}`
-          ].join("\n")
+          content: userContent
         }
       ],
       temperature: 0.6
@@ -454,30 +764,38 @@ app.post("/api/voice-design/optimize", async (req: Request<unknown, unknown, Voi
       return res.status(400).json({ error: "Voice design description is required." });
     }
 
+    const customPrompt = await getCustomPrompt("voice-design-optimize");
+    const defaultUserContent = [
+      "请润色下面的音色描述，使其更适合用文本设计音色进行语音合成。",
+      "",
+      "要求：",
+      "1. 输出 1 到 4 句中文，清晰描述核心音色特征，不要过长。",
+      "2. 优先补全这些维度：性别与年龄、声音质感、情绪/语气、语速/节奏。",
+      "3. 可适度加入角色身份、说话风格、使用场景或时代质感，但不要堆砌。",
+      "4. 避免互相矛盾的要求，例如童稚声音和强烈 CEO 气场同时出现。",
+      "5. 不要使用混响、回声、EQ、压缩、母带等后期制作或音频工程术语。",
+      "6. 避免\"普通、正常、外国\"等缺少具体参考的模糊词。",
+      "7. 保留用户原本想要的音色方向，不要改成完全不同的声音。",
+      "",
+      `用户原文：${voiceDescription}`
+    ].join("\n");
+
+    const userContent = customPrompt
+      ? customPrompt.replace(/\{voiceDescription\}/g, voiceDescription)
+      : defaultUserContent;
+
     const payload: MimoChatPayload = {
       model: llm.modelName,
       messages: [
         {
           role: "system",
-          content:
-            "你是专业的 TTS 音色设计提示词编辑。你的任务是把用户粗略的音色描述润色为适合 mimo-v2.5-tts-voicedesign 模型的 voice design prompt。只输出润色后的音色描述，不要解释，不要使用 Markdown。"
+          content: customPrompt
+            ? "只输出润色后的音色描述，不要解释，不要使用 Markdown。"
+            : "你是专业的 TTS 音色设计提示词编辑。你的任务是把用户粗略的音色描述润色为适合 mimo-v2.5-tts-voicedesign 模型的 voice design prompt。只输出润色后的音色描述，不要解释，不要使用 Markdown。"
         },
         {
           role: "user",
-          content: [
-            "请润色下面的音色描述，使其更适合用文本设计音色进行语音合成。",
-            "",
-            "要求：",
-            "1. 输出 1 到 4 句中文，清晰描述核心音色特征，不要过长。",
-            "2. 优先补全这些维度：性别与年龄、声音质感、情绪/语气、语速/节奏。",
-            "3. 可适度加入角色身份、说话风格、使用场景或时代质感，但不要堆砌。",
-            "4. 避免互相矛盾的要求，例如童稚声音和强烈 CEO 气场同时出现。",
-            "5. 不要使用混响、回声、EQ、压缩、母带等后期制作或音频工程术语。",
-            "6. 避免“普通、正常、外国”等缺少具体参考的模糊词。",
-            "7. 保留用户原本想要的音色方向，不要改成完全不同的声音。",
-            "",
-            `用户原文：${voiceDescription}`
-          ].join("\n")
+          content: userContent
         }
       ],
       temperature: 0.45,
@@ -523,32 +841,18 @@ app.post("/api/voice-design/optimize", async (req: Request<unknown, unknown, Voi
 
 app.get("/api/workspaces", async (_req, res, next) => {
   try {
-    const store = await readWorkspaceStore();
+    // 只读 index.json，不加载完整 workspace 文件，防止 OOM
+    const indexPath = path.join(workspacesDir, "index.json");
+    let index: WorkspaceIndex;
+    try {
+      const raw = await readFile(indexPath, "utf-8");
+      index = JSON.parse(raw) as WorkspaceIndex;
+    } catch {
+      index = { activeWorkspaceId: null, workspaces: [] };
+    }
     res.json({
-      activeWorkspaceId: store.activeWorkspaceId,
-      workspaces: store.workspaces.map((workspace) => {
-        const base = {
-          id: workspace.id,
-          type: workspace.type,
-          name: workspace.name,
-          createdAt: workspace.createdAt,
-          updatedAt: workspace.updatedAt
-        };
-        if (workspace.type === "audiobook") {
-          return {
-            ...base,
-            characterCount: workspace.characters.length,
-            segmentCount: workspace.segments.length,
-            phase: workspace.phase
-          };
-        }
-        return {
-          ...base,
-          nodeCount: workspace.nodes.length,
-          edgeCount: workspace.edges.length,
-          stashCount: workspace.stashItems.length
-        };
-      })
+      activeWorkspaceId: index.activeWorkspaceId,
+      workspaces: index.workspaces
     });
   } catch (error) {
     next(error);
@@ -557,11 +861,30 @@ app.get("/api/workspaces", async (_req, res, next) => {
 
 app.get("/api/workspaces/:id", async (req, res, next) => {
   try {
-    const store = await readWorkspaceStore();
-    const workspace = store.workspaces.find((item) => item.id === req.params.id);
-    if (!workspace) {
-      return res.status(404).json({ error: "Workspace not found." });
+    // 直接读取单个 workspace 文件，避免加载所有 workspace 导致内存溢出
+    const filePath = path.join(workspacesDir, `${req.params.id}.json`);
+    let workspace: StoredWorkspace;
+    try {
+      const raw = await readFile(filePath, "utf-8");
+      workspace = normalizeStoredWorkspace(JSON.parse(raw));
+    } catch (error) {
+      const code = typeof error === "object" && error && "code" in error ? (error as { code?: string }).code : "";
+      if (code === "ENOENT") {
+        return res.status(404).json({ error: "Workspace not found." });
+      }
+      throw error;
     }
+
+    // 解析音频文件引用为 data URL（音频存在独立文件中防止 OOM）
+    // 当 excludeAudio=true 时跳过产品音频解析，用于轮询进度等场景，避免内存溢出
+    // 角色音色引用数据量小，始终解析
+    const excludeAudio = req.query.excludeAudio === "true";
+    if (!excludeAudio) {
+      await resolveWorkspaceAudioUrls(workspace);
+    } else if (workspace.type === "audiobook") {
+      await resolveCharacterAudioUrlsOnly(workspace as StoredAudiobookWorkspace);
+    }
+    // excludeAudio=true 时产品音频保持为文件引用格式，角色音色已解析为 data URL
 
     res.json(workspace);
   } catch (error) {
@@ -569,9 +892,51 @@ app.get("/api/workspaces/:id", async (req, res, next) => {
   }
 });
 
+// 获取单个产品的音频数据（按需加载，避免一次性加载所有音频导致 OOM）
+app.get("/api/audiobook/:workspaceId/products/:productId/audio", async (req, res, next) => {
+  try {
+    const filePath = path.join(workspacesDir, `${req.params.workspaceId}.json`);
+    let workspace: StoredWorkspace;
+    try {
+      const raw = await readFile(filePath, "utf-8");
+      workspace = normalizeStoredWorkspace(JSON.parse(raw));
+    } catch {
+      return res.status(404).json({ error: "工作区不存在。" });
+    }
+
+    if (workspace.type !== "audiobook") {
+      return res.status(400).json({ error: "不是有声书工作区。" });
+    }
+
+    const audiobook = workspace as StoredAudiobookWorkspace;
+    let targetProduct: AudiobookProduct | undefined;
+    for (const chapter of audiobook.chapters) {
+      targetProduct = chapter.products.find((p) => p.id === req.params.productId);
+      if (targetProduct) break;
+    }
+
+    if (!targetProduct) {
+      return res.status(404).json({ error: "产品不存在。" });
+    }
+
+    if (!targetProduct.audioDataUrl) {
+      return res.status(404).json({ error: "音频尚未生成。" });
+    }
+
+    // 解析音频数据
+    const audioDataUrl = await resolveAudioDataUrl(targetProduct.audioDataUrl);
+    if (!audioDataUrl) {
+      return res.status(404).json({ error: "音频文件不存在。" });
+    }
+
+    res.json({ audioDataUrl });
+  } catch (error) {
+    next(error);
+  }
+});
+
 app.post("/api/workspaces", async (req, res, next) => {
   try {
-    const store = await readWorkspaceStore();
     const now = new Date().toISOString();
     const workspace: StoredBoardWorkspace = {
       id: createId("board"),
@@ -585,9 +950,7 @@ app.post("/api/workspaces", async (req, res, next) => {
       viewport: req.body?.viewport
     };
 
-    store.workspaces.unshift(workspace);
-    store.activeWorkspaceId = workspace.id;
-    await writeWorkspaceStore(store);
+    await addWorkspaceToIndex(workspace);
     res.status(201).json(workspace);
   } catch (error) {
     next(error);
@@ -627,19 +990,24 @@ app.post("/api/workspaces/smart", upload.single("voice"), async (req: Request, r
       });
     }
 
+    const customSmartPrompt = await getCustomPrompt("audiobook-smart-workspace");
+
     const payload: MimoChatPayload = {
       model: llm.modelName,
       messages: [
         {
           role: "system",
-          content:
-            hasReferenceAudio
+          content: customSmartPrompt
+            ? "必须输出严格 JSON，不要使用 Markdown，不要输出解释。"
+            : hasReferenceAudio
               ? "你是专业的中文有声内容导演和工作流策划助手。你只根据用户给出的整体场景描述和逐段台词，为每段生成短标题和适合语音克隆 TTS 的语音风格文本。语音风格文本主要描述整体氛围、情绪、角色状态和表达质感，不要写具体台词的停顿、重音或逐句朗读指令。必须输出严格 JSON，不要使用 Markdown，不要输出解释。"
               : "你是专业的中文有声内容导演、TTS 音色设计师和工作流策划助手。用户没有提供参考音频，你需要设计一个贯穿全片的统一音色，并为每段生成短标题和语音风格文本。每段应尽可能保持同一音色，只在语速、情绪和表达氛围上根据段落变化。必须输出严格 JSON，不要使用 Markdown，不要输出解释。"
         },
         {
           role: "user",
-          content: hasReferenceAudio ? buildSmartWorkspacePrompt(sceneDescription, scriptSegments) : buildSmartVoiceDesignWorkspacePrompt(sceneDescription, scriptSegments)
+          content: hasReferenceAudio
+            ? buildSmartWorkspacePrompt(sceneDescription, scriptSegments, customSmartPrompt)
+            : buildSmartVoiceDesignWorkspacePrompt(sceneDescription, scriptSegments, customSmartPrompt)
         }
       ],
       temperature: 0.35,
@@ -692,7 +1060,6 @@ app.post("/api/workspaces/smart", upload.single("voice"), async (req: Request, r
       });
     }
 
-    const store = await readWorkspaceStore();
     const workspace = createSmartWorkspace({
       workspaceName: normalizeWorkspaceName(plan.workspaceName || `智能画板 ${new Date().toLocaleString("zh-CN", { hour12: false })}`),
       sceneDescription,
@@ -703,9 +1070,7 @@ app.post("/api/workspaces/smart", upload.single("voice"), async (req: Request, r
       voiceDescription: String(plan.voiceDescription || "").trim()
     });
 
-    store.workspaces.unshift(workspace);
-    store.activeWorkspaceId = workspace.id;
-    await writeWorkspaceStore(store);
+    await addWorkspaceToIndex(workspace);
     res.status(201).json(workspace);
   } catch (error) {
     next(error);
@@ -717,23 +1082,56 @@ app.put("/api/workspaces/:id", async (req, res, next) => {
     const updated = await updateWorkspace(req.params.id, (current) => {
       const now = new Date().toISOString();
 
+      if (current.type === "novel") {
+        const now2 = new Date().toISOString();
+        const np = current.novelProject;
+        if (req.body?.novelProject) {
+          const patch = req.body.novelProject;
+          Object.assign(np, patch);
+          np.updatedAt = now2;
+        }
+        return {
+          ...current,
+          name: normalizeWorkspaceName(req.body?.name ?? current.name),
+          updatedAt: now2,
+          novelProject: np
+        };
+      }
+
       if (current.type === "audiobook") {
         const chapter = getActiveAudiobookChapter(current);
         const isGenerating = chapter.products.some((product) => product.status === "pending" || product.status === "generating");
         const hasBaseUpdatedAt = typeof req.body?.baseUpdatedAt === "string";
         const isStaleSave = hasBaseUpdatedAt && req.body.baseUpdatedAt !== current.updatedAt;
-        const nextCharacters = !isStaleSave && Array.isArray(req.body?.characters)
-          ? ensureNarratorCharacter(req.body.characters)
-          : current.characters;
+        let nextCharacters = current.characters;
+        if (!isStaleSave && Array.isArray(req.body?.characters)) {
+          // 合并前端传来的 characters 元数据与服务端已有的音频数据
+          const storedCharMap = new Map(current.characters.map((c) => [c.id, c]));
+          const mergedCharacters = req.body.characters.map((char: Record<string, unknown>) => {
+            const stored = storedCharMap.get(char.id as string);
+            return {
+              ...char,
+              voiceDataUrl: char.voiceDataUrl ?? stored?.voiceDataUrl ?? null,
+              referenceAudioDataUrl: char.referenceAudioDataUrl ?? stored?.referenceAudioDataUrl ?? undefined
+            };
+          });
+          nextCharacters = ensureNarratorCharacter(mergedCharacters as AudiobookCharacter[]);
+        }
         if (!isStaleSave) {
           chapter.novelText = String(req.body?.novelText ?? chapter.novelText);
           chapter.characterHints = String(req.body?.characterHints ?? chapter.characterHints);
           chapter.segments = Array.isArray(req.body?.segments) ? req.body.segments : chapter.segments;
-          chapter.products = isGenerating
-            ? chapter.products
-            : Array.isArray(req.body?.products)
-              ? req.body.products
-              : chapter.products;
+          if (isGenerating) {
+            // 生成中不覆盖 products
+          } else if (Array.isArray(req.body?.products)) {
+            // 合并前端传来的 products 元数据与服务端已有的 audioDataUrl
+            const storedProducts = chapter.products;
+            const storedAudioMap = new Map(storedProducts.map((p) => [p.id, p.audioDataUrl]));
+            chapter.products = req.body.products.map((product: Record<string, unknown>) => ({
+              ...product,
+              audioDataUrl: product.audioDataUrl ?? storedAudioMap.get(product.id as string) ?? null
+            }));
+          }
           chapter.phase = isGenerating ? "generation" : req.body?.phase ?? chapter.phase;
           chapter.updatedAt = now;
         }
@@ -765,15 +1163,19 @@ app.put("/api/workspaces/:id", async (req, res, next) => {
 
 app.delete("/api/workspaces/:id", async (req, res, next) => {
   try {
-    const store = await readWorkspaceStore();
-    const nextWorkspaces = store.workspaces.filter((item) => item.id !== req.params.id);
-    if (nextWorkspaces.length === store.workspaces.length) {
-      return res.status(404).json({ error: "Workspace not found." });
+    // 先检查文件是否存在
+    const filePath = path.join(workspacesDir, `${req.params.id}.json`);
+    try {
+      await readFile(filePath, "utf-8");
+    } catch (error) {
+      const code = typeof error === "object" && error && "code" in error ? (error as { code?: string }).code : "";
+      if (code === "ENOENT") {
+        return res.status(404).json({ error: "Workspace not found." });
+      }
+      throw error;
     }
 
-    store.workspaces = nextWorkspaces;
-    store.activeWorkspaceId = store.activeWorkspaceId === req.params.id ? (nextWorkspaces[0]?.id ?? null) : store.activeWorkspaceId;
-    await writeWorkspaceStore(store);
+    await removeWorkspaceFromIndex(req.params.id);
     res.status(204).end();
   } catch (error) {
     next(error);
@@ -784,7 +1186,6 @@ app.delete("/api/workspaces/:id", async (req, res, next) => {
 
 app.post("/api/audiobook", async (req, res, next) => {
   try {
-    const store = await readWorkspaceStore();
     const now = new Date().toISOString();
     const novelText = String(req.body?.novelText || "").trim();
     const characterHints = String(req.body?.characterHints || "").trim();
@@ -794,18 +1195,16 @@ app.post("/api/audiobook", async (req, res, next) => {
     }
 
     const llm = await getLlmConfig(req);
-    if (!llm.apiKey) {
-      return res.status(500).json({ error: "MIMO_API_KEY is not configured." });
-    }
-
-    const segmentedTexts = await segmentAudiobookText(novelText, llm);
-    const segments: AudiobookSegment[] = segmentedTexts.map((text: string, index: number) => ({
-      id: `seg-${Date.now().toString(36)}-${index}`,
-      text,
+    const segmentedLines = await segmentNovelText(novelText, llm);
+    const segBase = Date.now();
+    const segments: AudiobookSegment[] = segmentedLines.map((line, index) => ({
+      id: `seg-${segBase.toString(36)}-${index}`,
+      text: line.text,
       characterId: null,
-      characterName: "",
-      emotion: "",
-      isAutoAnnotated: false
+      characterName: line.isSoundEffect ? "音效" : line.speaker,
+      emotion: line.emotion,
+      isAutoAnnotated: !!line.emotion || line.isSoundEffect,
+      isSoundEffect: line.isSoundEffect
     }));
     const chapter: AudiobookChapter = {
       id: createId("chapter"),
@@ -835,9 +1234,7 @@ app.post("/api/audiobook", async (req, res, next) => {
       chapters: [chapter]
     };
 
-    store.workspaces.unshift(workspace);
-    store.activeWorkspaceId = workspace.id;
-    await writeWorkspaceStore(store);
+    await addWorkspaceToIndex(workspace);
     res.status(201).json(workspace);
   } catch (error) {
     next(error);
@@ -846,9 +1243,17 @@ app.post("/api/audiobook", async (req, res, next) => {
 
 app.post("/api/audiobook/:id/chapters", async (req, res, next) => {
   try {
-    const store = await readWorkspaceStore();
-    const workspace = store.workspaces.find((w) => w.id === req.params.id);
-    if (!workspace || workspace.type !== "audiobook") {
+    let workspace: StoredWorkspace;
+    try {
+      workspace = await readSingleWorkspace(req.params.id);
+    } catch (error) {
+      const code = typeof error === "object" && error && "code" in error ? (error as { code?: string }).code : "";
+      if (code === "ENOENT") {
+        return res.status(404).json({ error: "有声书工作区不存在。" });
+      }
+      throw error;
+    }
+    if (workspace.type !== "audiobook") {
       return res.status(404).json({ error: "有声书工作区不存在。" });
     }
 
@@ -859,25 +1264,38 @@ app.post("/api/audiobook/:id/chapters", async (req, res, next) => {
     }
 
     const llm = await getLlmConfig(req);
-    if (!llm.apiKey) {
-      return res.status(500).json({ error: "MIMO_API_KEY is not configured." });
-    }
+    const segmentedLines = await segmentNovelText(novelText, llm);
+    const narrator = workspace.characters.find((c) => c.roleType === "narrator" || c.name === "旁白");
 
     const now = new Date().toISOString();
-    const segmentedTexts = await segmentAudiobookText(novelText, llm);
     const chapter: AudiobookChapter = {
       id: createId("chapter"),
       title: String(req.body?.title || `章节 ${workspace.chapters.length + 1}`),
       novelText,
       characterHints,
-      segments: segmentedTexts.map((text: string, index: number) => ({
-        id: `seg-${Date.now().toString(36)}-${index}`,
-        text,
-        characterId: null,
-        characterName: "",
-        emotion: "",
-        isAutoAnnotated: false
-      })),
+      segments: segmentedLines.map((line, index) => {
+        let characterId: string | null = null;
+        let characterName: string;
+        if (line.isSoundEffect) {
+          characterName = "音效";
+        } else if (line.speaker === "旁白") {
+          characterName = narrator?.name || "旁白";
+          characterId = narrator?.id || null;
+        } else {
+          const matched = findAudiobookCharacterByNameOrAlias(workspace, line.speaker);
+          characterId = matched?.id || null;
+          characterName = matched?.name || line.speaker;
+        }
+        return {
+          id: `seg-${Date.now().toString(36)}-${index}`,
+          text: line.text,
+          characterId,
+          characterName,
+          emotion: line.emotion,
+          isAutoAnnotated: !!line.emotion || line.isSoundEffect,
+          isSoundEffect: line.isSoundEffect
+        };
+      }),
       products: [],
       phase: "character-creation",
       createdAt: now,
@@ -887,7 +1305,7 @@ app.post("/api/audiobook/:id/chapters", async (req, res, next) => {
     workspace.activeChapterId = chapter.id;
     syncAudiobookWorkspaceFromChapter(workspace, chapter);
     workspace.updatedAt = now;
-    await writeWorkspaceStore(store);
+    await writeSingleWorkspaceAndUpdateIndex(workspace);
     res.status(201).json({ workspace, chapter });
   } catch (error) {
     next(error);
@@ -896,9 +1314,17 @@ app.post("/api/audiobook/:id/chapters", async (req, res, next) => {
 
 app.put("/api/audiobook/:id/chapters/:chapterId", async (req, res, next) => {
   try {
-    const store = await readWorkspaceStore();
-    const workspace = store.workspaces.find((w) => w.id === req.params.id);
-    if (!workspace || workspace.type !== "audiobook") {
+    let workspace: StoredWorkspace;
+    try {
+      workspace = await readSingleWorkspace(req.params.id);
+    } catch (error) {
+      const code = typeof error === "object" && error && "code" in error ? (error as { code?: string }).code : "";
+      if (code === "ENOENT") {
+        return res.status(404).json({ error: "有声书工作区不存在。" });
+      }
+      throw error;
+    }
+    if (workspace.type !== "audiobook") {
       return res.status(404).json({ error: "有声书工作区不存在。" });
     }
 
@@ -915,19 +1341,32 @@ app.put("/api/audiobook/:id/chapters/:chapterId", async (req, res, next) => {
 
     if (shouldResegment) {
       const llm = await getLlmConfig(req);
-      if (!llm.apiKey) {
-        return res.status(500).json({ error: "MIMO_API_KEY is not configured." });
-      }
-      const segmentedTexts = await segmentAudiobookText(nextNovelText, llm);
+      const segmentedLines = await segmentNovelText(nextNovelText, llm);
+      const narrator = workspace.characters.find((c) => c.roleType === "narrator" || c.name === "旁白");
       chapter.novelText = nextNovelText;
-      chapter.segments = segmentedTexts.map((text: string, index: number) => ({
-        id: `seg-${Date.now().toString(36)}-${index}`,
-        text,
-        characterId: null,
-        characterName: "",
-        emotion: "",
-        isAutoAnnotated: false
-      }));
+      chapter.segments = segmentedLines.map((line, index) => {
+        let characterId: string | null = null;
+        let characterName: string;
+        if (line.isSoundEffect) {
+          characterName = "音效";
+        } else if (line.speaker === "旁白") {
+          characterName = narrator?.name || "旁白";
+          characterId = narrator?.id || null;
+        } else {
+          const matched = findAudiobookCharacterByNameOrAlias(workspace, line.speaker);
+          characterId = matched?.id || null;
+          characterName = matched?.name || line.speaker;
+        }
+        return {
+          id: `seg-${Date.now().toString(36)}-${index}`,
+          text: line.text,
+          characterId,
+          characterName,
+          emotion: line.emotion,
+          isAutoAnnotated: !!line.emotion || line.isSoundEffect,
+          isSoundEffect: line.isSoundEffect
+        };
+      });
       chapter.products = [];
       chapter.phase = "character-creation";
     }
@@ -938,8 +1377,47 @@ app.put("/api/audiobook/:id/chapters/:chapterId", async (req, res, next) => {
     workspace.activeChapterId = chapter.id;
     syncAudiobookWorkspaceFromChapter(workspace, chapter);
     workspace.updatedAt = chapter.updatedAt;
-    await writeWorkspaceStore(store);
+    await writeSingleWorkspaceAndUpdateIndex(workspace);
     res.json({ workspace, chapter });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.delete("/api/audiobook/:id/chapters/:chapterId", async (req, res, next) => {
+  try {
+    let workspace: StoredWorkspace;
+    try {
+      workspace = await readSingleWorkspace(req.params.id);
+    } catch (error) {
+      const code = typeof error === "object" && error && "code" in error ? (error as { code?: string }).code : "";
+      if (code === "ENOENT") {
+        return res.status(404).json({ error: "有声书工作区不存在。" });
+      }
+      throw error;
+    }
+    if (workspace.type !== "audiobook") {
+      return res.status(404).json({ error: "有声书工作区不存在。" });
+    }
+
+    if (workspace.chapters.length <= 1) {
+      return res.status(400).json({ error: "至少需要保留一个章节。" });
+    }
+
+    const chapterIndex = workspace.chapters.findIndex((item) => item.id === req.params.chapterId);
+    if (chapterIndex === -1) {
+      return res.status(404).json({ error: "章节不存在。" });
+    }
+
+    workspace.chapters.splice(chapterIndex, 1);
+
+    if (workspace.activeChapterId === req.params.chapterId) {
+      workspace.activeChapterId = workspace.chapters[0].id;
+    }
+    syncAudiobookWorkspaceFromChapter(workspace);
+    workspace.updatedAt = new Date().toISOString();
+    await writeSingleWorkspaceAndUpdateIndex(workspace);
+    res.json({ workspace });
   } catch (error) {
     next(error);
   }
@@ -947,9 +1425,17 @@ app.put("/api/audiobook/:id/chapters/:chapterId", async (req, res, next) => {
 
 app.post("/api/audiobook/:id/chapters/:chapterId/activate", async (req, res, next) => {
   try {
-    const store = await readWorkspaceStore();
-    const workspace = store.workspaces.find((w) => w.id === req.params.id);
-    if (!workspace || workspace.type !== "audiobook") {
+    let workspace: StoredWorkspace;
+    try {
+      workspace = await readSingleWorkspace(req.params.id);
+    } catch (error) {
+      const code = typeof error === "object" && error && "code" in error ? (error as { code?: string }).code : "";
+      if (code === "ENOENT") {
+        return res.status(404).json({ error: "有声书工作区不存在。" });
+      }
+      throw error;
+    }
+    if (workspace.type !== "audiobook") {
       return res.status(404).json({ error: "有声书工作区不存在。" });
     }
     const chapter = workspace.chapters.find((item) => item.id === req.params.chapterId);
@@ -958,7 +1444,7 @@ app.post("/api/audiobook/:id/chapters/:chapterId/activate", async (req, res, nex
     }
     syncAudiobookWorkspaceFromChapter(workspace, chapter);
     workspace.updatedAt = new Date().toISOString();
-    await writeWorkspaceStore(store);
+    await writeSingleWorkspaceAndUpdateIndex(workspace);
     res.json({ workspace, chapter });
   } catch (error) {
     next(error);
@@ -967,9 +1453,17 @@ app.post("/api/audiobook/:id/chapters/:chapterId/activate", async (req, res, nex
 
 app.post("/api/audiobook/:id/characters", upload.single("voice"), async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const store = await readWorkspaceStore();
-    const workspace = store.workspaces.find((w) => w.id === req.params.id);
-    if (!workspace || workspace.type !== "audiobook") {
+    let workspace: StoredWorkspace;
+    try {
+      workspace = await readSingleWorkspace(req.params.id);
+    } catch (error) {
+      const code = typeof error === "object" && error && "code" in error ? (error as { code?: string }).code : "";
+      if (code === "ENOENT") {
+        return res.status(404).json({ error: "有声书工作区不存在。" });
+      }
+      throw error;
+    }
+    if (workspace.type !== "audiobook") {
       return res.status(404).json({ error: "有声书工作区不存在。" });
     }
 
@@ -983,7 +1477,13 @@ app.post("/api/audiobook/:id/characters", upload.single("voice"), async (req: Re
       return res.status(400).json({ error: "仅支持 mp3、m4a/mp4 或 wav 参考音频。" });
     }
 
-    const referenceAudioDataUrl = req.file && voiceMime ? `data:${voiceMime};base64,${req.file.buffer.toString("base64")}` : undefined;
+    // 保存参考音频到文件，避免内联 base64 导致 OOM
+    let referenceAudioDataUrl: string | undefined;
+    if (req.file && voiceMime) {
+      const rawDataUrl = `data:${voiceMime};base64,${req.file.buffer.toString("base64")}`;
+      const tempId = `ref-${Date.now().toString(36)}`;
+      referenceAudioDataUrl = await saveAudioToFile(req.params.id, tempId, rawDataUrl);
+    }
     const rawRoleType = String(req.body?.roleType || "");
     const requestedRoleType: AudiobookCharacter["roleType"] | "" =
       rawRoleType === "narrator" || rawRoleType === "protagonist" || rawRoleType === "supporting" || rawRoleType === "custom"
@@ -1010,7 +1510,7 @@ app.post("/api/audiobook/:id/characters", upload.single("voice"), async (req: Re
       }
       workspace.characters = ensureNarratorCharacter(workspace.characters);
       workspace.updatedAt = new Date().toISOString();
-      await writeWorkspaceStore(store);
+      await writeSingleWorkspaceAndUpdateIndex(workspace);
       return res.json({ character: existingNarrator, characters: workspace.characters });
     }
 
@@ -1036,7 +1536,8 @@ app.post("/api/audiobook/:id/characters", upload.single("voice"), async (req: Re
 
     workspace.characters = ensureNarratorCharacter([...workspace.characters, character]);
     workspace.updatedAt = new Date().toISOString();
-    await writeWorkspaceStore(store);
+    await writeSingleWorkspaceAndUpdateIndex(workspace);
+    await resolveCharacterAudioUrls(character);
     res.status(201).json({ character, characters: workspace.characters });
   } catch (error) {
     next(error);
@@ -1045,11 +1546,18 @@ app.post("/api/audiobook/:id/characters", upload.single("voice"), async (req: Re
 
 app.put("/api/audiobook/:id/characters/:charId", upload.single("voice"), async (req: Request, res: Response, next: NextFunction) => {
   try {
+    // 保存参考音频到文件，避免内联 base64 导致 OOM
+    const voiceMime = req.file ? resolveVoiceMimeType(req.file) : null;
+    if (req.file && !voiceMime) {
+      return res.status(400).json({ error: "仅支持 mp3、m4a/mp4 或 wav 参考音频。" });
+    }
+    let voiceFileRef: string | undefined;
+    if (req.file && voiceMime) {
+      const rawDataUrl = `data:${voiceMime};base64,${req.file.buffer.toString("base64")}`;
+      voiceFileRef = await saveAudioToFile(String(req.params.id), `voice-${String(req.params.charId)}`, rawDataUrl);
+    }
+
     const updatedCharacter = await updateAudiobookCharacter(String(req.params.id), String(req.params.charId), (target) => {
-      const voiceMime = req.file ? resolveVoiceMimeType(req.file) : null;
-      if (req.file && !voiceMime) {
-        throw Object.assign(new Error("仅支持 mp3、m4a/mp4 或 wav 参考音频。"), { status: 400 });
-      }
       if (!target.isSystem) {
         target.name = String(req.body?.name || target.name).trim() || target.name;
         const nextRoleType = String(req.body?.roleType || "");
@@ -1066,19 +1574,19 @@ app.put("/api/audiobook/:id/characters/:charId", upload.single("voice"), async (
       target.personality = req.body?.personality ?? target.personality;
       target.voiceDescription = req.body?.voiceDescription ?? target.voiceDescription;
       target.isVoiceLocked = req.body?.isVoiceLocked === "true" || req.body?.isVoiceLocked === true;
-      if (req.file && voiceMime) {
-        const dataUrl = `data:${voiceMime};base64,${req.file.buffer.toString("base64")}`;
+      if (voiceFileRef) {
         target.voiceSource = "manualClone";
         target.voiceMode = "cloned";
-        target.voiceDataUrl = dataUrl;
-        target.referenceAudioDataUrl = dataUrl;
-        target.referenceAudioFileName = req.file.originalname;
-        target.referenceAudioMimeType = voiceMime;
+        target.voiceDataUrl = voiceFileRef;
+        target.referenceAudioDataUrl = voiceFileRef;
+        target.referenceAudioFileName = req.file?.originalname;
+        target.referenceAudioMimeType = voiceMime!;
         target.voiceStatus = "ready";
         target.voiceError = undefined;
         target.isVoiceLocked = true;
       }
     });
+    await resolveCharacterAudioUrls(updatedCharacter);
     res.json({ character: updatedCharacter });
   } catch (error) {
     next(error);
@@ -1087,9 +1595,17 @@ app.put("/api/audiobook/:id/characters/:charId", upload.single("voice"), async (
 
 app.post("/api/audiobook/:id/characters/analyze", async (req, res, next) => {
   try {
-    const store = await readWorkspaceStore();
-    const workspace = store.workspaces.find((w) => w.id === req.params.id);
-    if (!workspace || workspace.type !== "audiobook") {
+    let workspace: StoredWorkspace;
+    try {
+      workspace = await readSingleWorkspace(req.params.id);
+    } catch (error) {
+      const code = typeof error === "object" && error && "code" in error ? (error as { code?: string }).code : "";
+      if (code === "ENOENT") {
+        return res.status(404).json({ error: "有声书工作区不存在。" });
+      }
+      throw error;
+    }
+    if (workspace.type !== "audiobook") {
       return res.status(404).json({ error: "有声书工作区不存在。" });
     }
 
@@ -1099,7 +1615,18 @@ app.post("/api/audiobook/:id/characters/analyze", async (req, res, next) => {
     }
     const chapter = getActiveAudiobookChapter(workspace);
 
-    const systemPrompt = `你是一位专业的有声书制作导演和角色分析师。
+    const customPrompt = await getCustomPrompt("audiobook-character-analysis");
+    let systemPrompt: string;
+    let userMessage: string;
+
+    if (customPrompt) {
+      // 自定义模板是完整的用户提示词，包含变量占位符
+      userMessage = customPrompt
+        .replace(/\{characterHints\}/g, chapter.characterHints || "（无）")
+        .replace(/\{novelText\}/g, chapter.novelText);
+      systemPrompt = "只输出严格JSON，不要Markdown，不要解释。JSON结构：{\"characters\":[{\"name\":\"string\",\"personality\":\"string\",\"voiceDescription\":\"string\"}]}";
+    } else {
+      systemPrompt = `你是一位专业的有声书制作导演和角色分析师。
 你的任务是从小说原文中识别出所有出场人物，并为每个人物生成音色描述。
 
 要求：
@@ -1110,30 +1637,36 @@ app.post("/api/audiobook/:id/characters/analyze", async (req, res, next) => {
    - voiceDescription：1-3句话的音色描述，必须适合TTS音色设计模型，只描述人物基本信息和稳定声音特征，包含：性别与年龄段、身份/气质、声音质感（如浑厚/清亮/沙哑/甜美）。不要描述语速、节奏、情感、语气或表演状态。
 3. voiceDescription不要使用混响、回声、EQ等音频工程术语。
 4. 如果用户已提供某角色的背景信息，voiceDescription必须与之一致，不要自行修改性别或年龄。
-5. voiceDescription必须是静态音色设定，不要写“沉稳地”“焦急地”“缓慢地”“快速地”等朗读指导。
+5. voiceDescription必须是静态音色设定，不要写"沉稳地""焦急地""缓慢地""快速地"等朗读指导。
 6. "旁白/叙述者"不要作为角色列出，旁白将在合成阶段单独处理。
 
 只输出严格JSON，不要Markdown，不要解释。
 JSON结构：{"characters":[{"name":"string","personality":"string","voiceDescription":"string"}]}`;
-
-    const userMessage = `用户提供的关键人物背景信息：
+      userMessage = `用户提供的关键人物背景信息：
 ${chapter.characterHints || "（无）"}
 
 小说原文：
 ${chapter.novelText}
 
 请分析出场人物并生成音色描述。`;
+    }
 
     const payload = buildLlmPayload(llm.modelName, [
         { role: "system", content: systemPrompt },
         { role: "user", content: userMessage }
       ], { temperature: 0.35, top_p: 0.9 });
 
-    const upstreamResponse = await fetch(`${llm.baseUrl}/chat/completions`, {
-      method: "POST",
-      headers: buildLlmHeaders(llm.apiKey),
-      body: JSON.stringify(payload)
-    });
+    let upstreamResponse;
+    try {
+      upstreamResponse = await fetch(`${llm.baseUrl}/chat/completions`, {
+        method: "POST",
+        headers: buildLlmHeaders(llm.apiKey),
+        body: JSON.stringify(payload)
+      });
+    } catch (fetchError) {
+      const detail = fetchError instanceof Error ? fetchError.message : String(fetchError);
+      return res.status(502).json({ error: `无法连接LLM服务 (${llm.baseUrl})，请检查LLM服务是否已启动。`, details: detail });
+    }
 
     const responseText = await upstreamResponse.text();
     if (!upstreamResponse.ok) {
@@ -1146,7 +1679,6 @@ ${chapter.novelText}
       return res.status(502).json({ error: "LLM返回内容为空", raw: responseText });
     }
 
-    // 解析JSON，兼容markdown代码块
     let charactersData: { name: string; personality: string; voiceDescription: string }[];
     try {
       const cleaned = content.replace(/```json?\s*/g, "").replace(/```\s*/g, "").trim();
@@ -1215,7 +1747,7 @@ ${chapter.novelText}
     chapter.updatedAt = new Date().toISOString();
     syncAudiobookWorkspaceFromChapter(workspace, chapter);
     workspace.updatedAt = new Date().toISOString();
-    await writeWorkspaceStore(store);
+    await writeSingleWorkspaceAndUpdateIndex(workspace);
 
     res.json({ characters: workspace.characters, chapter });
   } catch (error) {
@@ -1225,9 +1757,17 @@ ${chapter.novelText}
 
 app.post("/api/audiobook/:id/characters/:charId/voice", async (req, res, next) => {
   try {
-    const store = await readWorkspaceStore();
-    const workspace = store.workspaces.find((w) => w.id === req.params.id);
-    if (!workspace || workspace.type !== "audiobook") {
+    let workspace: StoredWorkspace;
+    try {
+      workspace = await readSingleWorkspace(req.params.id);
+    } catch (error) {
+      const code = typeof error === "object" && error && "code" in error ? (error as { code?: string }).code : "";
+      if (code === "ENOENT") {
+        return res.status(404).json({ error: "有声书工作区不存在。" });
+      }
+      throw error;
+    }
+    if (workspace.type !== "audiobook") {
       return res.status(404).json({ error: "有声书工作区不存在。" });
     }
 
@@ -1250,6 +1790,7 @@ app.post("/api/audiobook/:id/characters/:charId/voice", async (req, res, next) =
         target.voiceError = undefined;
         target.isVoiceLocked = true;
       });
+      await resolveCharacterAudioUrls(updatedCharacter);
       return res.json({ character: updatedCharacter });
     }
 
@@ -1313,13 +1854,18 @@ app.post("/api/audiobook/:id/characters/:charId/voice", async (req, res, next) =
       return res.status(502).json({ error: updatedCharacter.voiceError });
     }
 
+    // 保存音色音频到文件，避免内联 base64 导致 OOM
+    const voiceDataUrl = `data:audio/wav;base64,${audioData}`;
+    const voiceFileRef = await saveAudioToFile(req.params.id, `voice-${req.params.charId}`, voiceDataUrl);
+
     const updatedCharacter = await updateAudiobookCharacter(req.params.id, req.params.charId, (target) => {
-      target.voiceDataUrl = `data:audio/wav;base64,${audioData}`;
+      target.voiceDataUrl = voiceFileRef;
       target.voiceSampleText = testText;
       target.voiceStatus = "ready";
       target.voiceError = undefined;
     });
 
+    await resolveCharacterAudioUrls(updatedCharacter);
     res.json({ character: updatedCharacter });
   } catch (error) {
     next(error);
@@ -1328,9 +1874,17 @@ app.post("/api/audiobook/:id/characters/:charId/voice", async (req, res, next) =
 
 app.delete("/api/audiobook/:id/characters/:charId", async (req, res, next) => {
   try {
-    const store = await readWorkspaceStore();
-    const workspace = store.workspaces.find((w) => w.id === req.params.id);
-    if (!workspace || workspace.type !== "audiobook") {
+    let workspace: StoredWorkspace;
+    try {
+      workspace = await readSingleWorkspace(req.params.id);
+    } catch (error) {
+      const code = typeof error === "object" && error && "code" in error ? (error as { code?: string }).code : "";
+      if (code === "ENOENT") {
+        return res.status(404).json({ error: "有声书工作区不存在。" });
+      }
+      throw error;
+    }
+    if (workspace.type !== "audiobook") {
       return res.status(404).json({ error: "有声书工作区不存在。" });
     }
 
@@ -1345,7 +1899,7 @@ app.delete("/api/audiobook/:id/characters/:charId", async (req, res, next) => {
 
     workspace.characters = workspace.characters.filter((c) => c.id !== req.params.charId);
     workspace.updatedAt = new Date().toISOString();
-    await writeWorkspaceStore(store);
+    await writeSingleWorkspaceAndUpdateIndex(workspace);
 
     res.json({ characters: workspace.characters });
   } catch (error) {
@@ -1355,9 +1909,17 @@ app.delete("/api/audiobook/:id/characters/:charId", async (req, res, next) => {
 
 app.delete("/api/audiobook/:id/characters/:charId/voice", async (req, res, next) => {
   try {
-    const store = await readWorkspaceStore();
-    const workspace = store.workspaces.find((w) => w.id === req.params.id);
-    if (!workspace || workspace.type !== "audiobook") {
+    let workspace: StoredWorkspace;
+    try {
+      workspace = await readSingleWorkspace(req.params.id);
+    } catch (error) {
+      const code = typeof error === "object" && error && "code" in error ? (error as { code?: string }).code : "";
+      if (code === "ENOENT") {
+        return res.status(404).json({ error: "有声书工作区不存在。" });
+      }
+      throw error;
+    }
+    if (workspace.type !== "audiobook") {
       return res.status(404).json({ error: "有声书工作区不存在。" });
     }
 
@@ -1370,7 +1932,7 @@ app.delete("/api/audiobook/:id/characters/:charId/voice", async (req, res, next)
     character.voiceStatus = "pending";
     character.voiceError = undefined;
     workspace.updatedAt = new Date().toISOString();
-    await writeWorkspaceStore(store);
+    await writeSingleWorkspaceAndUpdateIndex(workspace);
 
     res.json({ character });
   } catch (error) {
@@ -1380,94 +1942,56 @@ app.delete("/api/audiobook/:id/characters/:charId/voice", async (req, res, next)
 
 app.post("/api/audiobook/:id/annotate", async (req, res, next) => {
   try {
-    const store = await readWorkspaceStore();
-    const workspace = store.workspaces.find((w) => w.id === req.params.id);
-    if (!workspace || workspace.type !== "audiobook") {
+    let workspace: StoredWorkspace;
+    try {
+      workspace = await readSingleWorkspace(req.params.id);
+    } catch (error) {
+      const code = typeof error === "object" && error && "code" in error ? (error as { code?: string }).code : "";
+      if (code === "ENOENT") {
+        return res.status(404).json({ error: "有声书工作区不存在。" });
+      }
+      throw error;
+    }
+    if (workspace.type !== "audiobook") {
       return res.status(404).json({ error: "有声书工作区不存在。" });
     }
 
-    const llm = await getLlmConfig(req);
-    if (!llm.apiKey) {
-      return res.status(500).json({ error: "MIMO_API_KEY is not configured." });
-    }
-
     const chapter = getActiveAudiobookChapter(workspace);
-    const characterList = workspace.characters.map((c) => `${c.name}${c.aliases.length ? `（别名：${c.aliases.join("、")}）` : ""}：${c.personality || c.voiceDescription}`).join("\n");
-    const segmentList = chapter.segments.map((s, i) => `第${i + 1}段：${s.text}`).join("\n\n");
-
-    const systemPrompt = `你是一位专业的有声书配音导演。
-你的任务是为小说的每个文段标注：说话角色和朗读情绪/语气指导。
-
-规则：
-1. 判断每个文段是对话还是叙述/描写。
-2. 对话：识别说话角色（必须是已注册角色列表中的名字），给出简短的语气描述，并包含情感、语速和场景氛围（如"焦急偏快，压低声""冷淡稍慢，夜色紧绷"）。
-3. 叙述/描写：characterName设为"旁白"，emotion描述叙述基调，并包含情感、语速和场景氛围（如"平静中速，日常叙述""紧张偏快，追逐现场""感伤稍慢，回忆场景"）。
-4. emotion控制在8-24字，保持简洁自然，不要写复杂的逐句朗读指令。
-5. 如果文段中混合了对话和叙述，以主要部分为准。
-
-只输出严格JSON，不要Markdown，不要解释。
-JSON结构：{"annotations":[{"index":1,"characterName":"string","emotion":"string"}]}`;
-
-    const userMessage = `已注册角色列表：
-${characterList || "（无角色）"}
-
-小说文段：
-${segmentList}
-
-请为每段标注角色和朗读情绪。`;
-
-    const payload = buildLlmPayload(llm.modelName, [
-        { role: "system", content: systemPrompt },
-        { role: "user", content: userMessage }
-      ], { temperature: 0.35, top_p: 0.9 });
-
-    const upstreamResponse = await fetch(`${llm.baseUrl}/chat/completions`, {
-      method: "POST",
-      headers: buildLlmHeaders(llm.apiKey),
-      body: JSON.stringify(payload)
-    });
-
-    const responseText = await upstreamResponse.text();
-    if (!upstreamResponse.ok) {
-      return res.status(upstreamResponse.status).json({ error: "LLM调用失败", details: responseText });
-    }
-
-    const parsed = parseJson(responseText) as MimoResponse;
-    const content = parsed?.choices?.[0]?.message?.content;
-    if (!content) {
-      return res.status(502).json({ error: "LLM返回内容为空" });
-    }
-
-    let annotations: { index: number; characterName: string; emotion: string }[];
-    try {
-      const cleaned = content.replace(/```json?\s*/g, "").replace(/```\s*/g, "").trim();
-      const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
-      annotations = jsonMatch ? JSON.parse(jsonMatch[0]).annotations : JSON.parse(cleaned).annotations;
-    } catch {
-      return res.status(502).json({ error: "无法解析LLM返回的JSON", raw: content });
-    }
-
     const narrator = workspace.characters.find((c) => c.roleType === "narrator" || c.name === "旁白");
+    const parsedLines = parseNovelTextWithRegex(chapter.novelText);
+    const now = Date.now();
 
-    for (const ann of annotations) {
-      const segIndex = ann.index - 1;
-      if (segIndex >= 0 && segIndex < chapter.segments.length) {
-        const seg = chapter.segments[segIndex];
-        const matchedChar = ann.characterName === "旁白"
-          ? narrator
-          : findAudiobookCharacterByNameOrAlias(workspace, ann.characterName);
-        seg.characterId = matchedChar?.id || null;
-        seg.characterName = matchedChar?.name || ann.characterName;
-        seg.emotion = ann.emotion;
-        seg.isAutoAnnotated = true;
+    chapter.segments = parsedLines.map((line, index) => {
+      let characterId: string | null = null;
+      let characterName: string;
+
+      if (line.isSoundEffect) {
+        characterName = "音效";
+      } else if (line.speaker === "旁白") {
+        characterName = narrator?.name || "旁白";
+        characterId = narrator?.id || null;
+      } else {
+        const matchedChar = findAudiobookCharacterByNameOrAlias(workspace, line.speaker);
+        characterId = matchedChar?.id || null;
+        characterName = matchedChar?.name || line.speaker;
       }
-    }
+
+      return {
+        id: `seg-${now.toString(36)}-${index}`,
+        text: line.text,
+        characterId,
+        characterName,
+        emotion: line.emotion,
+        isAutoAnnotated: true,
+        isSoundEffect: line.isSoundEffect
+      };
+    });
 
     chapter.phase = "annotation";
     chapter.updatedAt = new Date().toISOString();
     syncAudiobookWorkspaceFromChapter(workspace, chapter);
     workspace.updatedAt = new Date().toISOString();
-    await writeWorkspaceStore(store);
+    await writeSingleWorkspaceAndUpdateIndex(workspace);
 
     res.json({ segments: chapter.segments, chapter });
   } catch (error) {
@@ -1477,9 +2001,17 @@ ${segmentList}
 
 app.put("/api/audiobook/:id/segments/:segId", async (req, res, next) => {
   try {
-    const store = await readWorkspaceStore();
-    const workspace = store.workspaces.find((w) => w.id === req.params.id);
-    if (!workspace || workspace.type !== "audiobook") {
+    let workspace: StoredWorkspace;
+    try {
+      workspace = await readSingleWorkspace(req.params.id);
+    } catch (error) {
+      const code = typeof error === "object" && error && "code" in error ? (error as { code?: string }).code : "";
+      if (code === "ENOENT") {
+        return res.status(404).json({ error: "有声书工作区不存在。" });
+      }
+      throw error;
+    }
+    if (workspace.type !== "audiobook") {
       return res.status(404).json({ error: "有声书工作区不存在。" });
     }
 
@@ -1496,7 +2028,7 @@ app.put("/api/audiobook/:id/segments/:segId", async (req, res, next) => {
     chapter.updatedAt = new Date().toISOString();
     syncAudiobookWorkspaceFromChapter(workspace, chapter);
     workspace.updatedAt = new Date().toISOString();
-    await writeWorkspaceStore(store);
+    await writeSingleWorkspaceAndUpdateIndex(workspace);
 
     res.json({ segment });
   } catch (error) {
@@ -1506,9 +2038,17 @@ app.put("/api/audiobook/:id/segments/:segId", async (req, res, next) => {
 
 app.post("/api/audiobook/:id/generate", async (req, res, next) => {
   try {
-    const store = await readWorkspaceStore();
-    const workspace = store.workspaces.find((w) => w.id === req.params.id);
-    if (!workspace || workspace.type !== "audiobook") {
+    let workspace: StoredWorkspace;
+    try {
+      workspace = await readSingleWorkspace(req.params.id);
+    } catch (error) {
+      const code = typeof error === "object" && error && "code" in error ? (error as { code?: string }).code : "";
+      if (code === "ENOENT") {
+        return res.status(404).json({ error: "有声书工作区不存在。" });
+      }
+      throw error;
+    }
+    if (workspace.type !== "audiobook") {
       return res.status(404).json({ error: "有声书工作区不存在。" });
     }
 
@@ -1547,21 +2087,23 @@ app.post("/api/audiobook/:id/generate", async (req, res, next) => {
       const charMap = new Map(targetWorkspace.characters.map((c) => [c.id, c]));
       const targetChapter = getActiveAudiobookChapter(targetWorkspace);
       const now = new Date().toISOString();
-      targetChapter.products = targetChapter.segments.map((seg) => {
-        const character = seg.characterId ? charMap.get(seg.characterId) : undefined;
-        return ({
-        id: `prod-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
-        segmentId: seg.id,
-        characterId: seg.characterId,
-        characterName: character?.name || seg.characterName || "未绑定角色",
-        text: seg.text,
-        instruction: seg.emotion || "自然地朗读",
-        audioDataUrl: null,
-        status: "pending" as const,
-        createdAt: now,
-        synthesisMethod: "voiceClone" as const
-      });
-      });
+      targetChapter.products = targetChapter.segments
+        .filter((seg) => !seg.isSoundEffect)
+        .map((seg) => {
+          const character = seg.characterId ? charMap.get(seg.characterId) : undefined;
+          return {
+            id: `prod-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+            segmentId: seg.id,
+            characterId: seg.characterId,
+            characterName: character?.name || seg.characterName || "未绑定角色",
+            text: seg.text,
+            instruction: seg.emotion || "自然地朗读",
+            audioDataUrl: null,
+            status: "pending" as const,
+            createdAt: now,
+            synthesisMethod: "voiceClone" as const
+          };
+        });
       targetChapter.phase = "generation";
       targetChapter.updatedAt = now;
       syncAudiobookWorkspaceFromChapter(targetWorkspace, targetChapter);
@@ -1582,7 +2124,7 @@ app.post("/api/audiobook/:id/products/:productId/retry", async (req, res, next) 
       return res.status(500).json({ error: "MIMO_API_KEY is not configured." });
     }
 
-    const product = await updateAudiobookProduct(req.params.id, req.params.productId, (target) => {
+    let product = await updateAudiobookProduct(req.params.id, req.params.productId, (target) => {
       target.status = "generating";
       target.audioDataUrl = null;
       target.error = undefined;
@@ -1590,28 +2132,632 @@ app.post("/api/audiobook/:id/products/:productId/retry", async (req, res, next) 
       target.createdAt = new Date().toISOString();
     });
 
+    if (!product) {
+      return res.status(404).json({ error: "产物不存在或已被替换。" });
+    }
+
+    // 从 segment 同步最新的角色绑定（用户可能在生成后修改了 segment 的角色分配）
+    const synced = await syncProductCharacterFromSegment(req.params.id, product);
+    if (synced.characterId !== product.characterId || synced.characterName !== product.characterName) {
+      await updateAudiobookProduct(req.params.id, product.id, (target) => {
+        target.characterId = synced.characterId;
+        target.characterName = synced.characterName;
+      });
+      product = { ...product, characterId: synced.characterId, characterName: synced.characterName };
+      console.log(`[retry] synced character: ${product.characterId} (${product.characterName})`);
+    }
+
+    // characterId 为空时，尝试按名称查找角色并回补 ID
+    if (!product.characterId && product.characterName) {
+      const resolved = await getAudiobookCharacterSnapshot(req.params.id, null, product.characterName);
+      if (resolved) {
+        await updateAudiobookProduct(req.params.id, product.id, (target) => {
+          target.characterId = resolved.id;
+        });
+        product = { ...product, characterId: resolved.id };
+      }
+    }
+
+    // 调试日志：检查角色音色状态
+    const character = await getAudiobookCharacterSnapshot(req.params.id, product.characterId, product.characterName);
+    console.log(`[retry] product=${product.id}, characterId=${product.characterId}, characterName=${product.characterName}, characterFound=${!!character}, hasVoiceData=${!!character?.voiceDataUrl}, voiceStatus=${character?.voiceStatus}`);
+
     const startMs = Date.now();
     try {
       const audioDataUrl = await synthesizeAudiobookProduct(req.params.id, product, apiKey, apiEndpoint);
+      const fileRef = await saveAudioToFile(req.params.id, product.id, audioDataUrl);
       const updatedProduct = await updateAudiobookProduct(req.params.id, product.id, (target) => {
-        target.audioDataUrl = audioDataUrl;
+        target.audioDataUrl = fileRef;
         target.status = "ready";
         target.error = undefined;
         target.elapsedMs = Date.now() - startMs;
       });
+      // 解析文件引用为 data URL，避免前端收到 file:// 引用
+      if (updatedProduct?.audioDataUrl?.startsWith(AUDIO_FILE_PREFIX)) {
+        updatedProduct.audioDataUrl = await resolveAudioDataUrl(updatedProduct.audioDataUrl);
+      }
       res.json({ product: updatedProduct });
     } catch (error) {
+      console.error(`[retry] synthesis failed for product=${product.id}:`, error instanceof Error ? error.message : error);
       const updatedProduct = await updateAudiobookProduct(req.params.id, product.id, (target) => {
         target.status = "error";
         target.error = error instanceof Error ? error.message : "生成失败";
         target.elapsedMs = Date.now() - startMs;
       });
-      res.status(500).json({ product: updatedProduct, error: updatedProduct.error });
+      res.status(500).json({ product: updatedProduct, error: updatedProduct?.error });
     }
   } catch (error) {
     next(error);
   }
 });
+
+// ====== 小说创作 API ======
+
+app.post("/api/novel", async (req, res, next) => {
+  try {
+    const now = new Date().toISOString();
+    const title = String(req.body?.title || "").trim() || `新小说 ${new Date().toLocaleString("zh-CN", { hour12: false })}`;
+
+    const novelProject: NovelProject = {
+      id: createId("novel"),
+      title,
+      type: "novel",
+      inspiration: String(req.body?.inspiration || ""),
+      intro: String(req.body?.intro || ""),
+      characters: [],
+      outline: String(req.body?.outline || ""),
+      chapters: [],
+      narratorStyle: undefined,
+      segments: undefined,
+      createdAt: now,
+      updatedAt: now
+    };
+
+    const workspace: StoredNovelWorkspace = {
+      id: novelProject.id,
+      type: "novel",
+      name: title,
+      createdAt: now,
+      updatedAt: now,
+      novelProject
+    };
+
+    await addWorkspaceToIndex(workspace);
+    res.status(201).json(workspace);
+  } catch (error) {
+    next(error);
+  }
+});
+
+/** 导入已有纯文本小说 */
+app.post("/api/novel/import", async (req, res, next) => {
+  try {
+    const now = new Date().toISOString();
+    const title = String(req.body?.title || "").trim() || "导入的小说";
+    const content = String(req.body?.content || "").trim();
+
+    if (!content) {
+      return res.status(400).json({ error: "小说内容不能为空。" });
+    }
+
+    // 按空行分段，自动识别章节
+    const lines = content.split("\n");
+    const chapters: NovelChapter[] = [];
+    let currentChapter: { title: string; content: string[] } | null = null;
+
+    for (const line of lines) {
+      // 识别章节标题（支持多种格式）
+      const chapterMatch = line.match(/^(?:第[一二三四五六七八九十百千万\d]+[章节回卷]|Chapter\s+\d+|CHAPTER\s+\d+)[\s:：]*(.*)$/i);
+      if (chapterMatch) {
+        if (currentChapter && currentChapter.content.length > 0) {
+          chapters.push({
+            id: createId("chapter"),
+            title: currentChapter.title,
+            summary: "",
+            content: currentChapter.content.join("\n").trim(),
+            order: chapters.length
+          });
+        }
+        currentChapter = {
+          title: line.trim(),
+          content: []
+        };
+      } else if (currentChapter) {
+        currentChapter.content.push(line);
+      } else {
+        // 没有章节标记前，创建一个默认章节
+        if (!currentChapter) {
+          currentChapter = { title: "正文", content: [] };
+        }
+        currentChapter.content.push(line);
+      }
+    }
+    // 最后一个章节
+    if (currentChapter && currentChapter.content.length > 0) {
+      chapters.push({
+        id: createId("chapter"),
+        title: currentChapter.title,
+        summary: "",
+        content: currentChapter.content.join("\n").trim(),
+        order: chapters.length
+      });
+    }
+
+    // 如果没有识别到章节，把全部内容作为一个章节
+    if (chapters.length === 0) {
+      chapters.push({
+        id: createId("chapter"),
+        title: "全部内容",
+        summary: "",
+        content: content,
+        order: 0
+      });
+    }
+
+    const novelProject: NovelProject = {
+      id: createId("novel"),
+      title,
+      type: "novel",
+      inspiration: "",
+      intro: "",
+      characters: [],
+      outline: "",
+      chapters,
+      narratorStyle: undefined,
+      segments: undefined,
+      createdAt: now,
+      updatedAt: now
+    };
+
+    const workspace: StoredNovelWorkspace = {
+      id: novelProject.id,
+      type: "novel",
+      name: title,
+      createdAt: now,
+      updatedAt: now,
+      novelProject
+    };
+
+    await addWorkspaceToIndex(workspace);
+    res.status(201).json(workspace);
+  } catch (error) {
+    next(error);
+  }
+});
+
+/** 解析带标注的小说文本，生成结构化语段 */
+function parseNovelSegments(text: string, characters: NovelCharacter[], chapterId: string): NovelSegment[] {
+  const lines = text.split("\n").filter((line) => line.trim());
+  const segments: NovelSegment[] = [];
+  const speakerMap = new Map(characters.map((c) => [c.name, c.id]));
+
+  for (const line of lines) {
+    const match = line.match(/^\[([^\]]+)\]\s*(.+)$/);
+    if (!match) {
+      // 无标记的行视为旁白续段或新旁白段
+      if (segments.length > 0 && segments[segments.length - 1].chapterId === chapterId) {
+        if (segments[segments.length - 1].type === "narration") {
+          segments[segments.length - 1].text += "\n" + line;
+        } else {
+          segments.push({
+            id: `seg-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+            type: "narration",
+            speaker: "旁白",
+            text: line,
+            chapterId,
+            order: segments.length
+          });
+        }
+      }
+      continue;
+    }
+
+    const [, tag, content] = match;
+    const parts = tag.split("|");
+    const speaker = parts[0].trim();
+    const emotion = parts[1]?.trim();
+    const style = parts[2]?.trim();
+
+    const isNarration = speaker === "旁白" || speaker === "叙述";
+    segments.push({
+      id: `seg-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      type: isNarration ? "narration" : "dialogue",
+      speaker: isNarration ? "旁白" : speaker,
+      characterId: isNarration ? undefined : speakerMap.get(speaker),
+      text: content.replace(/^["""]|["""]$/g, ""),
+      emotion,
+      style,
+      chapterId,
+      order: segments.length
+    });
+  }
+
+  return segments;
+}
+
+/** 检查是否存在同名有声书工作区，返回章节变更状态 */
+app.get("/api/novel/:id/export-audiobook/check", async (req, res, next) => {
+  try {
+    // 读取小说工作区
+    let novelWs: StoredWorkspace;
+    try {
+      novelWs = await readSingleWorkspace(req.params.id);
+    } catch (error) {
+      const code = typeof error === "object" && error && "code" in error ? (error as { code?: string }).code : "";
+      if (code === "ENOENT") {
+        return res.status(404).json({ error: "小说工作区不存在。" });
+      }
+      throw error;
+    }
+    if (novelWs.type !== "novel") {
+      return res.status(404).json({ error: "小说工作区不存在。" });
+    }
+
+    const np = novelWs.novelProject;
+    const expectedName = `${np.title} - 有声书`;
+
+    // 从 index 中查找同名有声书工作区
+    const indexPath = path.join(workspacesDir, "index.json");
+    let index: WorkspaceIndex;
+    try {
+      const raw = await readFile(indexPath, "utf-8");
+      index = JSON.parse(raw) as WorkspaceIndex;
+    } catch {
+      index = { activeWorkspaceId: null, workspaces: [] };
+    }
+
+    const existingIndexItem = index.workspaces.find(
+      (w) => w.type === "audiobook" && w.name === expectedName
+    );
+
+    let existingWs: StoredAudiobookWorkspace | undefined;
+    if (existingIndexItem) {
+      try {
+        const raw = await readFile(path.join(workspacesDir, `${existingIndexItem.id}.json`), "utf-8");
+        existingWs = normalizeStoredWorkspace(JSON.parse(raw)) as StoredAudiobookWorkspace;
+      } catch {
+        // 文件不存在，忽略
+      }
+    }
+
+    // 构建章节变更状态
+    const chapters = np.chapters.map((ch) => {
+      let isNew = true;
+      let isModified = false;
+
+      if (existingWs) {
+        const existingChapter = existingWs.chapters.find((ec) => ec.id === ch.id);
+        if (existingChapter) {
+          isNew = false;
+          isModified = existingChapter.novelText !== ch.content;
+        }
+      }
+
+      return {
+        id: ch.id,
+        title: ch.title || "未命名章节",
+        order: ch.order,
+        charCount: (ch.content || "").replace(/\s/g, "").length,
+        isNew,
+        isModified,
+      };
+    });
+
+    res.json({
+      existingWorkspace: existingWs
+        ? { id: existingWs.id, name: existingWs.name }
+        : null,
+      chapters,
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/** 从小说项目创建或增量更新有声书工作区 */
+app.post("/api/novel/:id/export-audiobook", async (req, res, next) => {
+  try {
+    let novelWs: StoredWorkspace;
+    try {
+      novelWs = await readSingleWorkspace(req.params.id);
+    } catch (error) {
+      const code = typeof error === "object" && error && "code" in error ? (error as { code?: string }).code : "";
+      if (code === "ENOENT") {
+        return res.status(404).json({ error: "小说工作区不存在。" });
+      }
+      throw error;
+    }
+    if (novelWs.type !== "novel") {
+      return res.status(404).json({ error: "小说工作区不存在。" });
+    }
+
+    const np = novelWs.novelProject;
+    const now = new Date().toISOString();
+    const body = req.body as { mode?: "new" | "merge"; targetWorkspaceId?: string; chapterIds?: string[] } | undefined;
+    const isMerge = body?.mode === "merge" && body?.targetWorkspaceId;
+
+    // ---- 通用：将小说角色转换为有声书角色格式 ----
+    function buildCharacters(): AudiobookCharacter[] {
+      const chars: AudiobookCharacter[] = [];
+
+      // 旁白角色
+      chars.push({
+        id: createId("narrator"),
+        name: "旁白",
+        roleType: "narrator",
+        aliases: ["叙述者", "Narrator"],
+        voiceSource: np.narratorStyle?.voiceDescription ? "manualDesign" : "analysis",
+        voiceMode: np.narratorStyle?.mode === "clone" ? "cloned" : "designed",
+        isSystem: true,
+        isVoiceLocked: false,
+        gender: "",
+        age: "",
+        voiceTraits: "自然、清晰的中文旁白音色，适合长篇叙述。",
+        personality: "负责小说叙述、场景描写和人物动作说明。",
+        voiceDescription: np.narratorStyle?.voiceDescription || "自然、清晰的中文旁白音色，声音稳定耐听，适合长篇小说叙述。",
+        voiceDataUrl: np.narratorStyle?.voiceSample || null,
+        voiceStatus: np.narratorStyle?.voiceSample ? "ready" : "pending",
+        referenceAudioDataUrl: np.narratorStyle?.referenceAudio,
+        referenceAudioMimeType: np.narratorStyle?.mode === "clone" ? "audio/wav" : undefined
+      });
+
+      // 小说角色
+      for (const char of np.characters) {
+        const vc = char.voiceConfig;
+        chars.push({
+          id: char.id,
+          name: char.name,
+          roleType: char.role === "主角" ? "protagonist" : char.role === "旁白" ? "narrator" : "supporting",
+          aliases: [],
+          voiceSource: vc?.mode === "clone" ? "manualClone" : vc?.voiceDescription ? "manualDesign" : "analysis",
+          voiceMode: vc?.mode === "clone" ? "cloned" : "designed",
+          isSystem: false,
+          isVoiceLocked: false,
+          gender: char.gender,
+          age: char.age,
+          voiceTraits: vc?.defaultStyle || char.personality,
+          personality: char.personality,
+          voiceDescription: vc?.voiceDescription || "",
+          voiceDataUrl: vc?.voiceSample || null,
+          voiceStatus: vc?.voiceSample ? "ready" : "pending",
+          referenceAudioDataUrl: vc?.referenceAudio,
+          referenceAudioFileName: vc?.referenceAudioFileName,
+          referenceAudioMimeType: vc?.referenceAudioMimeType
+        });
+      }
+      return chars;
+    }
+
+    // ---- 通用：将单个小说章节转换为有声书章节 ----
+    function buildChapter(chapter: NovelChapter): AudiobookChapter {
+      let segments: NovelSegment[];
+      if (chapter.segments && chapter.segments.length > 0) {
+        segments = chapter.segments;
+      } else if (np.segments && np.segments.length > 0) {
+        segments = np.segments.filter((s) => s.chapterId === chapter.id);
+      } else {
+        segments = parseNovelSegments(chapter.content, np.characters, chapter.id);
+      }
+
+      const audiobookSegments: AudiobookSegment[] = segments.map((seg) => ({
+        id: seg.id,
+        text: seg.text,
+        characterId: seg.characterId || null,
+        characterName: seg.speaker,
+        emotion: seg.emotion || "",
+        style: seg.style || undefined,
+        isAutoAnnotated: !!seg.emotion,
+        isSoundEffect: false
+      }));
+
+      return {
+        id: chapter.id,
+        title: chapter.title,
+        novelText: chapter.content,
+        characterHints: np.characters.map((c) => `${c.name}：${c.personality}`).join("\n"),
+        segments: audiobookSegments,
+        products: [],
+        phase: "character-creation",
+        createdAt: now,
+        updatedAt: now
+      };
+    }
+
+    // ========== 增量更新模式 ==========
+    if (isMerge) {
+      let targetWs: StoredWorkspace;
+      try {
+        targetWs = await readSingleWorkspace(body!.targetWorkspaceId!);
+      } catch (error) {
+        const code = typeof error === "object" && error && "code" in error ? (error as { code?: string }).code : "";
+        if (code === "ENOENT") {
+          return res.status(404).json({ error: "目标有声书工作区不存在。" });
+        }
+        throw error;
+      }
+      if (targetWs.type !== "audiobook") {
+        return res.status(404).json({ error: "目标有声书工作区不存在。" });
+      }
+
+      const selectedChapterIds = new Set(body!.chapterIds || []);
+      if (selectedChapterIds.size === 0) {
+        return res.status(400).json({ error: "请至少选择一个要更新的章节。" });
+      }
+
+      // 更新/追加选中的章节
+      let updatedCount = 0;
+      let addedCount = 0;
+
+      for (const chapter of np.chapters) {
+        if (!selectedChapterIds.has(chapter.id)) continue;
+
+        const newAbChapter = buildChapter(chapter);
+        const existingIdx = targetWs.chapters.findIndex((ec) => ec.id === chapter.id);
+
+        if (existingIdx >= 0) {
+          // 保留已有的 products（已生成的音频），更新其他字段
+          newAbChapter.products = targetWs.chapters[existingIdx].products;
+          newAbChapter.createdAt = targetWs.chapters[existingIdx].createdAt;
+          // 如果已有章节有更高级的 phase，保留
+          const phaseOrder = ["character-creation", "annotation", "generation"] as const;
+          const existingPhaseIdx = phaseOrder.indexOf(targetWs.chapters[existingIdx].phase);
+          const newPhaseIdx = phaseOrder.indexOf(newAbChapter.phase);
+          if (existingPhaseIdx > newPhaseIdx) {
+            newAbChapter.phase = targetWs.chapters[existingIdx].phase;
+          }
+          targetWs.chapters[existingIdx] = newAbChapter;
+          updatedCount++;
+        } else {
+          targetWs.chapters.push(newAbChapter);
+          addedCount++;
+        }
+      }
+
+      // 合并角色：更新已有角色的非 voice 字段，添加新角色
+      const newChars = buildCharacters();
+      for (const newChar of newChars) {
+        const existingChar = targetWs.characters.find((c) =>
+          c.id === newChar.id
+          || (newChar.roleType === "narrator" && c.roleType === "narrator")
+          || (newChar.name === "旁白" && c.name === "旁白")
+        );
+        if (existingChar) {
+          // 保留 voice 相关状态，更新其他字段
+          existingChar.name = newChar.name;
+          existingChar.gender = newChar.gender;
+          existingChar.age = newChar.age;
+          existingChar.personality = newChar.personality;
+          existingChar.voiceTraits = newChar.voiceTraits;
+          existingChar.roleType = newChar.roleType;
+          // 只在 voice 未 ready 时更新 voiceDescription
+          if (existingChar.voiceStatus !== "ready") {
+            existingChar.voiceDescription = newChar.voiceDescription;
+            existingChar.voiceSource = newChar.voiceSource;
+            existingChar.voiceMode = newChar.voiceMode;
+          }
+        } else {
+          targetWs.characters.push(newChar);
+        }
+      }
+
+      targetWs.updatedAt = now;
+      syncAudiobookWorkspaceFromChapter(targetWs);
+
+      await writeSingleWorkspaceAndUpdateIndex(targetWs);
+      await resolveWorkspaceAudioUrls(targetWs);
+
+      return res.status(200).json({
+        workspace: targetWs,
+        summary: {
+          chaptersUpdated: updatedCount,
+          chaptersAdded: addedCount,
+          mode: "merge" as const
+        }
+      });
+    }
+
+    // ========== 新建模式（原有逻辑） ==========
+    const audiobookCharacters = buildCharacters();
+
+    // 保存角色音色到文件，避免内联 base64 导致 OOM
+    const audiobookId = createId("book");
+    for (const char of audiobookCharacters) {
+      if (char.voiceDataUrl?.startsWith("data:")) {
+        try {
+          char.voiceDataUrl = await saveAudioToFile(audiobookId, `voice-${char.id}`, char.voiceDataUrl);
+        } catch (e) {
+          console.warn(`[export] Failed to extract voice for character ${char.id}:`, e instanceof Error ? e.message : e);
+        }
+      }
+      if (char.referenceAudioDataUrl?.startsWith("data:")) {
+        try {
+          char.referenceAudioDataUrl = await saveAudioToFile(audiobookId, `ref-${char.id}`, char.referenceAudioDataUrl);
+        } catch (e) {
+          console.warn(`[export] Failed to extract reference audio for character ${char.id}:`, e instanceof Error ? e.message : e);
+        }
+      }
+    }
+
+    // 转换章节和语段
+    const audiobookChapters: AudiobookChapter[] = [];
+    for (const chapter of np.chapters) {
+      audiobookChapters.push(buildChapter(chapter));
+    }
+
+    // 如果没有章节，创建一个默认章节
+    if (audiobookChapters.length === 0) {
+      const allContent = np.chapters.map((c) => c.content).join("\n\n");
+      const segments = parseNovelSegments(allContent, np.characters, "chapter-default");
+      const audiobookSegments: AudiobookSegment[] = segments.map((seg) => ({
+        id: seg.id,
+        text: seg.text,
+        characterId: seg.characterId || null,
+        characterName: seg.speaker,
+        emotion: seg.emotion || "",
+        style: seg.style || undefined,
+        isAutoAnnotated: !!seg.emotion,
+        isSoundEffect: false
+      }));
+      audiobookChapters.push({
+        id: createId("chapter"),
+        title: "全部内容",
+        novelText: allContent,
+        characterHints: np.characters.map((c) => `${c.name}：${c.personality}`).join("\n"),
+        segments: audiobookSegments,
+        products: [],
+        phase: "character-creation",
+        createdAt: now,
+        updatedAt: now
+      });
+    }
+
+    // 创建有声书工作区
+    const firstChapter = audiobookChapters[0];
+    const audiobookWs: StoredAudiobookWorkspace = {
+      id: audiobookId,
+      type: "audiobook",
+      name: `${np.title} - 有声书`,
+      createdAt: now,
+      updatedAt: now,
+      activeChapterId: firstChapter.id,
+      novelText: firstChapter.novelText,
+      characterHints: firstChapter.characterHints,
+      characters: audiobookCharacters,
+      segments: firstChapter.segments,
+      products: firstChapter.products,
+      phase: firstChapter.phase,
+      chapters: audiobookChapters
+    };
+
+    await addWorkspaceToIndex(audiobookWs);
+
+    // 统计导入结果
+    const totalSegments = audiobookChapters.reduce((sum, ch) => sum + ch.segments.length, 0);
+    const segmentsWithEmotion = audiobookChapters.reduce(
+      (sum, ch) => sum + ch.segments.filter((s) => s.emotion).length,
+      0
+    );
+    const charactersWithVoice = audiobookCharacters.filter((c) => c.voiceStatus === "ready").length;
+
+    await resolveWorkspaceAudioUrls(audiobookWs);
+    res.status(201).json({
+      workspace: audiobookWs,
+      summary: {
+        charactersImported: audiobookCharacters.length,
+        charactersWithVoice,
+        chaptersImported: audiobookChapters.length,
+        segmentsImported: totalSegments,
+        segmentsWithEmotion,
+        narratorImported: !!np.narratorStyle?.voiceDescription,
+        mode: "new" as const
+      }
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// ====== TTS API ======
 
 app.post("/api/tts/voicedesign", async (req: Request<unknown, unknown, VoiceDesignPayload>, res, next) => {
   const startedAt = Date.now();
@@ -1837,7 +2983,12 @@ app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
   res.status(500).json({ error: message });
 });
 
-export function startServer(listenPort = port, host?: string) {
+export async function startServer(listenPort = port, host?: string) {
+  // 启动前迁移内联音频数据到文件，防止 OOM
+  await migrateInlineAudio().catch((err) => {
+    console.error("[migration] Inline audio migration failed:", err instanceof Error ? err.message : err);
+  });
+
   const server = host ? app.listen(listenPort, host) : app.listen(listenPort);
 
   server.once("listening", () => {
@@ -1853,7 +3004,7 @@ export function startServer(listenPort = port, host?: string) {
 export { app };
 
 if (process.env.MIMO_NO_AUTO_LISTEN !== "1") {
-  startServer(port);
+  startServer(port, "::");
 }
 
 function resolveVoiceMimeType(file: Express.Multer.File): "audio/mp3" | "audio/m4a" | "audio/wav" | null {
@@ -1937,31 +3088,45 @@ async function optimizeAudiobookCharacterVoiceDescription(
   character: AudiobookCharacter,
   llm: LlmSettings
 ): Promise<string> {
+  const customPrompt = await getCustomPrompt("audiobook-voice-description-optimize");
+  const defaultSystemContent = [
+    "你是专业的有声书角色音色提示词编辑。",
+    "你的任务是把角色信息整理成适合 mimo-v2.5-tts-voicedesign 的音色描述。",
+    "",
+    "要求：",
+    "1. 只描述人物基本信息和稳定声音特征：性别、年龄段、身份/气质、声音质感。",
+    "2. 不要描述语速、节奏、情感、语气、场景、动作或表演状态。",
+    "3. 不要使用混响、回声、EQ、压缩等音频工程术语。",
+    "4. 输出1到3句中文，不要Markdown，不要解释。"
+  ].join("\n");
+  const defaultUserContent = [
+    `角色名：${character.name}`,
+    `性别：${character.gender || "未知"}`,
+    `年龄：${character.age || "未知"}`,
+    `人物气质：${character.personality || "未提供"}`,
+    `用户音色备注：${character.voiceTraits || "未提供"}`,
+    `当前音色描述：${character.voiceDescription || "未提供"}`
+  ].join("\n");
+
+  let systemContent: string;
+  let userContent: string;
+  if (customPrompt) {
+    userContent = customPrompt
+      .replace(/\{name\}/g, character.name)
+      .replace(/\{gender\}/g, character.gender || "未知")
+      .replace(/\{age\}/g, character.age || "未知")
+      .replace(/\{personality\}/g, character.personality || "未提供")
+      .replace(/\{voiceTraits\}/g, character.voiceTraits || "未提供")
+      .replace(/\{voiceDescription\}/g, character.voiceDescription || "未提供");
+    systemContent = "输出1到3句中文，不要Markdown，不要解释。";
+  } else {
+    systemContent = defaultSystemContent;
+    userContent = defaultUserContent;
+  }
+
   const payload = buildLlmPayload(llm.modelName, [
-      {
-        role: "system",
-        content: [
-          "你是专业的有声书角色音色提示词编辑。",
-          "你的任务是把角色信息整理成适合 mimo-v2.5-tts-voicedesign 的音色描述。",
-          "",
-          "要求：",
-          "1. 只描述人物基本信息和稳定声音特征：性别、年龄段、身份/气质、声音质感。",
-          "2. 不要描述语速、节奏、情感、语气、场景、动作或表演状态。",
-          "3. 不要使用混响、回声、EQ、压缩等音频工程术语。",
-          "4. 输出1到3句中文，不要Markdown，不要解释。"
-        ].join("\n")
-      },
-      {
-        role: "user",
-        content: [
-          `角色名：${character.name}`,
-          `性别：${character.gender || "未知"}`,
-          `年龄：${character.age || "未知"}`,
-          `人物气质：${character.personality || "未提供"}`,
-          `用户音色备注：${character.voiceTraits || "未提供"}`,
-          `当前音色描述：${character.voiceDescription || "未提供"}`
-        ].join("\n")
-      }
+      { role: "system", content: systemContent },
+      { role: "user", content: userContent }
     ], { temperature: 0.2, top_p: 0.8 });
 
   const upstreamResponse = await fetch(`${llm.baseUrl}/chat/completions`, {
@@ -1993,42 +3158,57 @@ async function generateAudiobookCharacterVoiceSampleText(
 ): Promise<string> {
   const context = getCharacterNovelContext(workspace.novelText, character.name);
   const fallbackText = buildFallbackVoiceSampleText(workspace, character);
+  const customPrompt = await getCustomPrompt("audiobook-voice-sample");
+  const defaultSystemContent = [
+    "你是专业的有声书试听台词编剧。",
+    "任务：为某个角色生成一段用于 TTS 音色试听的中文台词。",
+    "",
+    "要求：",
+    "1. 台词必须贴合小说情节、角色身份、性格和声音气质。",
+    "2. 优先改写或提炼原文中该角色可能会说的话；如果原文没有直接台词，可根据上下文生成一句自然的角色台词。",
+    "3. 只输出角色会说出口的内容，不要写角色名、旁白、括号、舞台说明或引号。",
+    "4. 控制在20到50个汉字，适合试听音色，不要过长。",
+    "5. 不要使用固定寒暄句，例如\"大家好，我是……很高兴认识你\"。",
+    "",
+    "只输出严格JSON，不要Markdown，不要解释。",
+    "JSON结构：{\"text\":\"string\"}"
+  ].join("\n");
+  const defaultUserContent = [
+    `角色名：${character.name}`,
+    `性别：${character.gender || "未知"}`,
+    `年龄：${character.age || "未知"}`,
+    `人物特点：${character.personality || "未提供"}`,
+    `音色描述：${character.voiceDescription || "未提供"}`,
+    `用户音色备注：${character.voiceTraits || "未提供"}`,
+    "",
+    "小说中与该角色相关的上下文：",
+    context || workspace.novelText.slice(0, 3000),
+    "",
+    `兜底参考句：${fallbackText}`,
+    "",
+    "请生成该角色的试听台词。"
+  ].join("\n");
+
+  let systemContent: string;
+  let userContent: string;
+  if (customPrompt) {
+    userContent = customPrompt
+      .replace(/\{name\}/g, character.name)
+      .replace(/\{gender\}/g, character.gender || "未知")
+      .replace(/\{age\}/g, character.age || "未知")
+      .replace(/\{personality\}/g, character.personality || "未提供")
+      .replace(/\{voiceDescription\}/g, character.voiceDescription || "未提供")
+      .replace(/\{voiceTraits\}/g, character.voiceTraits || "未提供")
+      .replace(/\{context\}/g, context || workspace.novelText.slice(0, 3000));
+    systemContent = "只输出严格JSON，不要Markdown，不要解释。JSON结构：{\"text\":\"string\"}";
+  } else {
+    systemContent = defaultSystemContent;
+    userContent = defaultUserContent;
+  }
+
   const payload = buildLlmPayload(llm.modelName, [
-      {
-        role: "system",
-        content: [
-          "你是专业的有声书试听台词编剧。",
-          "任务：为某个角色生成一段用于 TTS 音色试听的中文台词。",
-          "",
-          "要求：",
-          "1. 台词必须贴合小说情节、角色身份、性格和声音气质。",
-          "2. 优先改写或提炼原文中该角色可能会说的话；如果原文没有直接台词，可根据上下文生成一句自然的角色台词。",
-          "3. 只输出角色会说出口的内容，不要写角色名、旁白、括号、舞台说明或引号。",
-          "4. 控制在20到50个汉字，适合试听音色，不要过长。",
-          "5. 不要使用固定寒暄句，例如“大家好，我是……很高兴认识你”。",
-          "",
-          "只输出严格JSON，不要Markdown，不要解释。",
-          "JSON结构：{\"text\":\"string\"}"
-        ].join("\n")
-      },
-      {
-        role: "user",
-        content: [
-          `角色名：${character.name}`,
-          `性别：${character.gender || "未知"}`,
-          `年龄：${character.age || "未知"}`,
-          `人物特点：${character.personality || "未提供"}`,
-          `音色描述：${character.voiceDescription || "未提供"}`,
-          `用户音色备注：${character.voiceTraits || "未提供"}`,
-          "",
-          "小说中与该角色相关的上下文：",
-          context || workspace.novelText.slice(0, 3000),
-          "",
-          `兜底参考句：${fallbackText}`,
-          "",
-          "请生成该角色的试听台词。"
-        ].join("\n")
-      }
+      { role: "system", content: systemContent },
+      { role: "user", content: userContent }
     ], { temperature: 0.55, top_p: 0.9 });
 
   try {
@@ -2085,7 +3265,7 @@ function parseVoiceSampleText(content: string): string {
 
 function buildFallbackVoiceSampleText(workspace: StoredAudiobookWorkspace, character: AudiobookCharacter): string {
   const context = getCharacterNovelContext(workspace.novelText, character.name);
-  const quoted = context.match(/[“"「『]([^”"」』]{8,60})[”"」』]/)?.[1];
+  const quoted = context.match(/[""「『]([^""」』]{8,60})[""」』]/)?.[1];
   if (quoted) {
     return sanitizeVoiceSampleText(quoted) || quoted.slice(0, 50);
   }
@@ -2108,7 +3288,7 @@ function buildFallbackVoiceSampleText(workspace: StoredAudiobookWorkspace, chara
 
 function sanitizeVoiceSampleText(value: string): string {
   return value
-    .replace(/^[\s"'“”‘’「」『』（）()[\]【】]+|[\s"'“”‘’「」『』（）()[\]【】]+$/g, "")
+    .replace(/^[\s"'""‘’「」『』（）()[\]【】]+|[\s"'""‘’「」『』（）()[\]【】]+$/g, "")
     .replace(/^(台词|试听台词|text)\s*[:：]\s*/i, "")
     .replace(/\s+/g, "")
     .slice(0, 80)
@@ -2124,39 +3304,116 @@ function getChoiceCount(value: unknown): number {
   return Array.isArray(choices) ? choices.length : 0;
 }
 
-async function segmentAudiobookText(novelText: string, llm: LlmSettings): Promise<string[]> {
+type SegmentedLine = {
+  speaker: string;
+  emotion: string;
+  text: string;
+  isSoundEffect: boolean;
+};
+
+function parseNovelTextWithRegex(novelText: string): SegmentedLine[] {
+  const lines = novelText.split("\n");
+  const results: SegmentedLine[] = [];
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+
+    // 音效: (【音效】：描述) or (【BGM】：描述)
+    const isSoundEffect = /^[（(]\s*【/.test(trimmed) && /[】].*[)）]\s*$/.test(trimmed);
+    if (isSoundEffect) {
+      results.push({ speaker: "音效", emotion: "", text: trimmed, isSoundEffect: true });
+      continue;
+    }
+
+    // 格式1: [角色名|情感|风格] "文本"  (小说创作格式)
+    const bracketFormat = trimmed.match(/^\[(.+?)\]\s*(.+)$/);
+    if (bracketFormat) {
+      const tag = bracketFormat[1].trim();
+      const content = bracketFormat[2].trim();
+      const parts = tag.split("|");
+      const speaker = parts[0].trim();
+      const emotion = parts[1]?.trim() || "";
+      const isNarration = speaker === "旁白" || speaker === "叙述";
+      results.push({
+        speaker: isNarration ? "旁白" : speaker,
+        emotion,
+        text: content.replace(/^["""]|["""]$/g, ""),
+        isSoundEffect: false
+      });
+      continue;
+    }
+
+    // 格式2: 【角色名】(情感)：文本  (剧本格式)
+    const speakerWithEmotion = trimmed.match(/^【(.+?)】\s*[（(]([^)）]+)[)）]\s*[：:](.*)/);
+    if (speakerWithEmotion) {
+      results.push({
+        speaker: speakerWithEmotion[1].trim(),
+        emotion: speakerWithEmotion[2].trim(),
+        text: speakerWithEmotion[3].trim(),
+        isSoundEffect: false
+      });
+      continue;
+    }
+
+    // 格式3: 【角色名】：文本  (无情感剧本格式)
+    const speakerOnly = trimmed.match(/^【(.+?)】\s*[：:](.*)/);
+    if (speakerOnly) {
+      results.push({
+        speaker: speakerOnly[1].trim(),
+        emotion: "",
+        text: speakerOnly[2].trim(),
+        isSoundEffect: false
+      });
+      continue;
+    }
+
+    results.push({ speaker: "旁白", emotion: "", text: trimmed, isSoundEffect: false });
+  }
+
+  return results;
+}
+
+async function segmentAudiobookTextWithLLM(novelText: string, llm: LlmSettings): Promise<SegmentedLine[]> {
+  const customPrompt = await getCustomPrompt("audiobook-segmentation");
+  const defaultSystemContent = [
+    "你是专业的有声书文稿切分助手。",
+    "你的任务是把小说原文切分为适合后续配音生成的片段。",
+    "",
+    "严格规则：",
+    "1. 必须遵循原文出现顺序，不能重排、改写、总结或补写。",
+    "2. 每个片段只能有一个说话人。",
+    "3. 不要将旁白和角色对话混为一段；旁白、每个角色的对话都要拆开。",
+    "4. 如果一段文字里同时包含旁白和对话，必须拆成多个片段。",
+    "5. 引号内的内容通常是角色台词；引号外的动作、神态、语气、心理、叙述说明通常是旁白，必须单独成段。",
+    "6. 如果一句话中出现：台词 + 她/他/某人说道/喃喃道/问道/笑道 + 台词，必须拆成：台词、旁白、台词 三段。",
+    "7. 同一角色连续说话可以合并为一段；不同角色连续对话必须拆开。",
+    "8. 片段 text 必须尽量保留原文字符，只允许去掉片段首尾多余空白。",
+    "9. 输出必须覆盖全部原文内容，不要遗漏。",
+    "",
+    "对于剧本格式的特殊处理（输入中可能出现）：",
+    "- 【角色名】(情感)：台词  → speaker=角色名, emotion=情感, text=台词, isSoundEffect=false",
+    "- 【角色名】：台词（无情感） → speaker=角色名, emotion=空字符串, text=台词, isSoundEffect=false",
+    "- (【音效】：描述) 或 (【BGM】：描述) → speaker=音效, emotion=空字符串, text=原文, isSoundEffect=true",
+    "- 无标记的纯文本 → speaker=旁白, emotion=空字符串, text=原文, isSoundEffect=false",
+    "",
+    "只输出严格 JSON，不要 Markdown，不要解释。",
+    "JSON 结构：{\"segments\":[{\"speaker\":\"角色名或旁白或音效\",\"emotion\":\"情感或空字符串\",\"text\":\"原文片段\",\"isSoundEffect\":false}]}"
+  ].join("\n");
+
+  let systemContent: string;
+  let userContent: string;
+  if (customPrompt) {
+    userContent = customPrompt.replace(/\{novelText\}/g, novelText);
+    systemContent = "只输出严格 JSON，不要 Markdown，不要解释。JSON 结构：{\"segments\":[{\"speaker\":\"角色名或旁白或音效\",\"emotion\":\"情感或空字符串\",\"text\":\"原文片段\",\"isSoundEffect\":false}]}";
+  } else {
+    systemContent = defaultSystemContent;
+    userContent = `请切分下面的小说原文：\n\n${novelText}`;
+  }
+
   const payload = buildLlmPayload(llm.modelName, [
-      {
-        role: "system",
-        content: [
-          "你是专业的有声书文稿切分助手。",
-          "你的任务是把小说原文切分为适合后续配音生成的片段。",
-          "",
-          "严格规则：",
-          "1. 必须遵循原文出现顺序，不能重排、改写、总结或补写。",
-          "2. 每个片段只能有一个说话人。",
-          "3. 不要将旁白和角色对话混为一段；旁白、每个角色的对话都要拆开。",
-          "4. 如果一段文字里同时包含旁白和对话，必须拆成多个片段。",
-          "5. 引号内的内容通常是角色台词；引号外的动作、神态、语气、心理、叙述说明通常是旁白，必须单独成段。",
-          "6. 如果一句话中出现：台词 + 她/他/某人说道/喃喃道/问道/笑道 + 台词，必须拆成：台词、旁白、台词 三段。",
-          "7. 同一角色连续说话可以合并为一段；不同角色连续对话必须拆开。",
-          "8. 片段 text 必须尽量保留原文字符，只允许去掉片段首尾多余空白。",
-          "9. 输出必须覆盖全部原文内容，不要遗漏。",
-          "",
-          "切分示例：",
-          "原文：“你的内力……”她喃喃道，声音里第一次带上了难以置信的意味，“你练的是什么功法？”",
-          "应输出三个连续片段：",
-          "1) speaker=角色, text=“你的内力……”",
-          "2) speaker=旁白, text=她喃喃道，声音里第一次带上了难以置信的意味，",
-          "3) speaker=角色, text=“你练的是什么功法？”",
-          "",
-          "只输出严格 JSON，不要 Markdown，不要解释。",
-          "JSON 结构：{\"segments\":[{\"speaker\":\"旁白或角色名\",\"text\":\"原文片段\"}]}"        ].join("\n")
-      },
-      {
-        role: "user",
-        content: `请切分下面的小说原文：\n\n${novelText}`
-      }
+      { role: "system", content: systemContent },
+      { role: "user", content: userContent }
     ], { temperature: 0.1, top_p: 0.8 });
 
   const upstreamResponse = await fetch(`${llm.baseUrl}/chat/completions`, {
@@ -2175,7 +3432,7 @@ async function segmentAudiobookText(novelText: string, llm: LlmSettings): Promis
     throw new Error("文段切分失败：模型返回内容为空");
   }
 
-  const segments = parseAudiobookSegmentation(content);
+  const segments = parseSegmentationResult(content);
   if (segments.length === 0) {
     throw new Error("文段切分失败：模型没有返回有效片段");
   }
@@ -2183,7 +3440,7 @@ async function segmentAudiobookText(novelText: string, llm: LlmSettings): Promis
   return segments;
 }
 
-function parseAudiobookSegmentation(content: string): string[] {
+function parseSegmentationResult(content: string): SegmentedLine[] {
   const cleaned = content.replace(/```json?\s*/g, "").replace(/```\s*/g, "").trim();
   const parsed = parseJson(cleaned) ?? parseJson(cleaned.match(/\{[\s\S]*\}/)?.[0] || "");
   const rawSegments = (parsed as { segments?: AudiobookSegmentationItem[] } | null)?.segments;
@@ -2192,8 +3449,28 @@ function parseAudiobookSegmentation(content: string): string[] {
   }
 
   return rawSegments
-    .map((item) => (typeof item?.text === "string" ? item.text.trim() : ""))
-    .filter(Boolean);
+    .map((item) => {
+      const text = typeof item?.text === "string" ? item.text.trim() : "";
+      if (!text) return null;
+      return {
+        speaker: typeof item?.speaker === "string" ? item.speaker.trim() : "旁白",
+        emotion: typeof item?.emotion === "string" ? item.emotion.trim() : "",
+        text,
+        isSoundEffect: Boolean(item?.isSoundEffect)
+      };
+    })
+    .filter(Boolean) as SegmentedLine[];
+}
+
+async function segmentNovelText(novelText: string, llm: LlmSettings | null): Promise<SegmentedLine[]> {
+  if (llm?.apiKey) {
+    try {
+      return await segmentAudiobookTextWithLLM(novelText, llm);
+    } catch {
+      // LLM 失败，退化到正则解析
+    }
+  }
+  return parseNovelTextWithRegex(novelText);
 }
 
 function redactPayload(payload: MimoPayload, file: Express.Multer.File) {
@@ -2222,7 +3499,13 @@ function splitScriptSegments(script: string): string[] {
     .filter(Boolean);
 }
 
-function buildSmartWorkspacePrompt(sceneDescription: string, scriptSegments: string[]): string {
+function buildSmartWorkspacePrompt(sceneDescription: string, scriptSegments: string[], customPrompt?: string | null): string {
+  if (customPrompt) {
+    const formattedSegments = scriptSegments.map((segment, index) => `第 ${index + 1} 段：\n${segment}`).join("\n\n");
+    return customPrompt
+      .replace(/\{sceneDescription\}/g, sceneDescription)
+      .replace(/\{scriptSegments\}/g, formattedSegments);
+  }
   return [
     "请为下面的有声内容台词生成智能画板分段规划。",
     "",
@@ -2237,7 +3520,7 @@ function buildSmartWorkspacePrompt(sceneDescription: string, scriptSegments: str
     "2. 不要改写台词正文；你只负责生成 workspaceName、每段 title 和 directorText。",
     "3. segments 数量必须与分段台词数量完全一致，index 从 1 开始连续递增。",
     "4. 每段 directorText 必须主要描述整体氛围、情绪基调、角色心理状态、表达质感和表演意图。",
-    "5. directorText 不要引用具体台词，不要写“在某句话后停顿”“重音放在某个词上”这类逐句朗读指令。",
+    "5. directorText 不要引用具体台词，不要写\"在某句话后停顿\"\"重音放在某个词上\"这类逐句朗读指令。",
     "6. directorText 可以描述整体语速和语气，但不要包含具体停顿位置、具体重音位置或逐字逐句的读法。",
     "7. title 应简短，适合用作画板节点名称。",
     "",
@@ -2246,7 +3529,13 @@ function buildSmartWorkspacePrompt(sceneDescription: string, scriptSegments: str
   ].join("\n");
 }
 
-function buildSmartVoiceDesignWorkspacePrompt(sceneDescription: string, scriptSegments: string[]): string {
+function buildSmartVoiceDesignWorkspacePrompt(sceneDescription: string, scriptSegments: string[], customPrompt?: string | null): string {
+  if (customPrompt) {
+    const formattedSegments = scriptSegments.map((segment, index) => `第 ${index + 1} 段：\n${segment}`).join("\n\n");
+    return customPrompt
+      .replace(/\{sceneDescription\}/g, sceneDescription)
+      .replace(/\{scriptSegments\}/g, formattedSegments);
+  }
   return [
     "请为下面的有声内容台词生成智能画板分段规划。用户没有提供参考音频，后续会使用文本设计音色的方式合成每段音频。",
     "",
@@ -2263,7 +3552,7 @@ function buildSmartVoiceDesignWorkspacePrompt(sceneDescription: string, scriptSe
     "4. voiceDescription 应描述性别与年龄、声音质感、情绪/语气、语速/节奏，可适度包含角色身份、说话风格或使用场景。",
     "5. 每段应尽可能保持同一音色；voiceDescription 需要能覆盖全部片段的共同声音底色。",
     "6. segments 数量必须与分段台词数量完全一致，index 从 1 开始连续递增。",
-    "7. directorText 用于记录每段建议的整体语速、表达氛围、情绪层次和表演意图；不要引用具体台词，不要写“在某句话后停顿”“重音放在某个词上”这类逐句朗读指令。",
+    "7. directorText 用于记录每段建议的整体语速、表达氛围、情绪层次和表演意图；不要引用具体台词，不要写\"在某句话后停顿\"\"重音放在某个词上\"这类逐句朗读指令。",
     "8. 不要使用混响、回声、EQ、压缩、母带等后期制作或音频工程术语。",
     "9. title 应简短，适合用作画板节点名称。",
     "",
@@ -2448,6 +3737,117 @@ function createWorkflowEdge(source: string, sourceHandle: string, target: string
   };
 }
 
+// ==================== 单文件读写（防止 OOM） ====================
+
+/** 从 workspace 对象提取轻量索引元数据 */
+function buildWorkspaceIndexItem(workspace: StoredWorkspace): WorkspaceIndexItem {
+  const base: WorkspaceIndexItem = {
+    id: workspace.id,
+    type: workspace.type,
+    name: workspace.name,
+    createdAt: workspace.createdAt,
+    updatedAt: workspace.updatedAt
+  };
+  if (workspace.type === "audiobook") {
+    return {
+      ...base,
+      characterCount: workspace.characters.length,
+      segmentCount: workspace.segments.length,
+      phase: workspace.phase
+    };
+  }
+  if (workspace.type === "novel") {
+    const np = workspace.novelProject;
+    return {
+      ...base,
+      characterCount: np.characters.length,
+      chapterCount: np.chapters.length,
+      wordCount: np.chapters.reduce((sum, ch) => sum + ch.content.length, 0)
+    };
+  }
+  return {
+    ...base,
+    nodeCount: workspace.nodes.length,
+    edgeCount: workspace.edges.length,
+    stashCount: workspace.stashItems.length
+  };
+}
+
+/** 读取单个 workspace 文件，不加载其他 workspace */
+async function readSingleWorkspace(workspaceId: string): Promise<StoredWorkspace> {
+  const filePath = path.join(workspacesDir, `${workspaceId}.json`);
+  const raw = await readFile(filePath, "utf-8");
+  return normalizeStoredWorkspace(JSON.parse(raw));
+}
+
+/** 写入单个 workspace 文件并同步更新 index.json */
+async function writeSingleWorkspaceAndUpdateIndex(workspace: StoredWorkspace): Promise<void> {
+  await writeSingleWorkspaceNow(workspace);
+  await updateIndexForWorkspace(workspace);
+}
+
+/** 更新 index.json 中指定 workspace 的元数据 */
+async function updateIndexForWorkspace(workspace: StoredWorkspace): Promise<void> {
+  const indexPath = path.join(workspacesDir, "index.json");
+  let index: WorkspaceIndex;
+  try {
+    const raw = await readFile(indexPath, "utf-8");
+    index = JSON.parse(raw) as WorkspaceIndex;
+  } catch {
+    index = { activeWorkspaceId: workspace.id, workspaces: [] };
+  }
+
+  const item = buildWorkspaceIndexItem(workspace);
+  const existingIdx = index.workspaces.findIndex((w) => w.id === workspace.id);
+  if (existingIdx >= 0) {
+    index.workspaces[existingIdx] = item;
+  } else {
+    index.workspaces.unshift(item);
+  }
+  index.activeWorkspaceId = workspace.id;
+  await writeJsonFile(indexPath, index);
+}
+
+/** 将新 workspace 写入文件并添加到 index.json */
+async function addWorkspaceToIndex(workspace: StoredWorkspace): Promise<void> {
+  await writeSingleWorkspaceNow(workspace);
+  const indexPath = path.join(workspacesDir, "index.json");
+  let index: WorkspaceIndex;
+  try {
+    const raw = await readFile(indexPath, "utf-8");
+    index = JSON.parse(raw) as WorkspaceIndex;
+  } catch {
+    index = { activeWorkspaceId: null, workspaces: [] };
+  }
+
+  const item = buildWorkspaceIndexItem(workspace);
+  index.workspaces.unshift(item);
+  index.activeWorkspaceId = workspace.id;
+  await writeJsonFile(indexPath, index);
+}
+
+/** 从 index.json 和磁盘删除指定 workspace */
+async function removeWorkspaceFromIndex(workspaceId: string): Promise<void> {
+  const indexPath = path.join(workspacesDir, "index.json");
+  let index: WorkspaceIndex;
+  try {
+    const raw = await readFile(indexPath, "utf-8");
+    index = JSON.parse(raw) as WorkspaceIndex;
+  } catch {
+    return;
+  }
+
+  index.workspaces = index.workspaces.filter((w) => w.id !== workspaceId);
+  if (index.activeWorkspaceId === workspaceId) {
+    index.activeWorkspaceId = index.workspaces[0]?.id ?? null;
+  }
+  await writeJsonFile(indexPath, index);
+
+  // 删除 workspace 文件
+  const filePath = path.join(workspacesDir, `${workspaceId}.json`);
+  await rm(filePath, { force: true }).catch(() => undefined);
+}
+
 async function readWorkspaceStore(): Promise<WorkspaceStore> {
   await workspaceWriteQueue;
   return readWorkspaceStoreNow();
@@ -2579,6 +3979,226 @@ async function writeSingleWorkspaceNow(workspace: StoredWorkspace): Promise<void
   await writeJsonFile(filePath, workspace);
 }
 
+// ==================== 音频文件管理（防止 OOM） ====================
+
+const AUDIO_FILE_PREFIX = "file://";
+
+/**
+ * 将 base64 音频数据保存为独立文件，返回文件引用路径。
+ * workspace JSON 中只存引用，不存实际音频数据，避免内存溢出。
+ */
+async function saveAudioToFile(workspaceId: string, productId: string, dataUrl: string): Promise<string> {
+  const dir = path.join(audioFilesDir, workspaceId);
+  await mkdir(dir, { recursive: true });
+
+  // 从 data:audio/wav;base64,xxx 中提取 base64 数据
+  const base64Match = dataUrl.match(/^data:[^;]+;base64,(.+)$/);
+  if (!base64Match) {
+    throw new Error("Invalid audio data URL format");
+  }
+
+  const ext = dataUrl.includes("audio/wav") || dataUrl.includes("audio/x-wav") ? "wav" : "mp3";
+  const fileName = `${productId}.${ext}`;
+  const filePath = path.join(dir, fileName);
+
+  await writeFile(filePath, base64Match[1], "utf-8");
+  return `${AUDIO_FILE_PREFIX}${workspaceId}/${fileName}`;
+}
+
+/**
+ * 将文件引用路径解析为 base64 data URL。
+ * 如果已经是 data URL，直接返回。
+ */
+async function resolveAudioDataUrl(ref: string | null): Promise<string | null> {
+  if (!ref || !ref.startsWith(AUDIO_FILE_PREFIX)) {
+    return ref; // 已经是 data URL 或 null
+  }
+
+  const relativePath = ref.slice(AUDIO_FILE_PREFIX.length);
+  const filePath = path.join(audioFilesDir, relativePath);
+
+  try {
+    const base64 = await readFile(filePath, "utf-8");
+    const ext = relativePath.split(".").pop();
+    const mime = ext === "mp3" ? "audio/mpeg" : "audio/wav";
+    return `data:${mime};base64,${base64}`;
+  } catch {
+    return null; // 文件不存在
+  }
+}
+
+/**
+ * 批量解析 workspace 中所有产品的音频引用。
+ * 用于 API 返回给客户端时，将文件引用转为 data URL。
+ */
+async function resolveWorkspaceAudioUrls(workspace: StoredWorkspace): Promise<void> {
+  if (workspace.type !== "audiobook") return;
+
+  const audiobook = workspace as StoredAudiobookWorkspace;
+
+  // 解析产品音频引用
+  for (const chapter of audiobook.chapters) {
+    for (const product of chapter.products) {
+      if (product.audioDataUrl?.startsWith(AUDIO_FILE_PREFIX)) {
+        product.audioDataUrl = await resolveAudioDataUrl(product.audioDataUrl);
+      }
+    }
+  }
+
+  // 解析角色音色引用
+  for (const character of audiobook.characters) {
+    if (character.voiceDataUrl?.startsWith(AUDIO_FILE_PREFIX)) {
+      character.voiceDataUrl = await resolveAudioDataUrl(character.voiceDataUrl);
+    }
+    if (character.referenceAudioDataUrl?.startsWith(AUDIO_FILE_PREFIX)) {
+      character.referenceAudioDataUrl = await resolveAudioDataUrl(character.referenceAudioDataUrl) ?? undefined;
+    }
+  }
+}
+
+/**
+ * 解析有声书工作区中所有角色的音频文件引用为 data URL（不解析产品音频）。
+ * 用于 excludeAudio=true 时，确保角色音色可播放而产品音频按需加载。
+ */
+async function resolveCharacterAudioUrlsOnly(audiobook: StoredAudiobookWorkspace): Promise<void> {
+  for (const character of audiobook.characters) {
+    if (character.voiceDataUrl?.startsWith(AUDIO_FILE_PREFIX)) {
+      character.voiceDataUrl = await resolveAudioDataUrl(character.voiceDataUrl);
+    }
+    if (character.referenceAudioDataUrl?.startsWith(AUDIO_FILE_PREFIX)) {
+      character.referenceAudioDataUrl = await resolveAudioDataUrl(character.referenceAudioDataUrl) ?? undefined;
+    }
+  }
+}
+
+/**
+ * 解析单个角色的音频文件引用为 data URL。
+ * 用于 mutation API 返回角色数据时，避免前端收到 file:// 引用。
+ */
+async function resolveCharacterAudioUrls(character: AudiobookCharacter): Promise<void> {
+  if (character.voiceDataUrl?.startsWith(AUDIO_FILE_PREFIX)) {
+    character.voiceDataUrl = await resolveAudioDataUrl(character.voiceDataUrl);
+  }
+  if (character.referenceAudioDataUrl?.startsWith(AUDIO_FILE_PREFIX)) {
+    character.referenceAudioDataUrl = await resolveAudioDataUrl(character.referenceAudioDataUrl) ?? undefined;
+  }
+}
+
+/**
+ * 启动时迁移：将 workspace JSON 中的内联 base64 音频数据提取到独立文件。
+ * 只处理 audiobook 类型的工作区，迁移产品音频和角色音色。
+ */
+async function migrateInlineAudio(): Promise<void> {
+  const indexPath = path.join(workspacesDir, "index.json");
+  let index: WorkspaceIndex;
+  try {
+    const raw = await readFile(indexPath, "utf-8");
+    index = JSON.parse(raw) as WorkspaceIndex;
+  } catch {
+    return; // 没有 index 文件，跳过迁移
+  }
+
+  let migratedCount = 0;
+
+  for (const item of index.workspaces) {
+    if (item.type !== "audiobook") continue;
+
+    const filePath = path.join(workspacesDir, `${item.id}.json`);
+    let raw: string;
+    try {
+      raw = await readFile(filePath, "utf-8");
+    } catch {
+      continue;
+    }
+
+    const workspace = normalizeStoredWorkspace(JSON.parse(raw));
+    if (workspace.type !== "audiobook") continue;
+
+    const audiobook = workspace as StoredAudiobookWorkspace;
+    let changed = false;
+
+    // 迁移产品音频：data: → file://
+    for (const chapter of audiobook.chapters) {
+      for (const product of chapter.products) {
+        if (product.audioDataUrl?.startsWith("data:")) {
+          try {
+            product.audioDataUrl = await saveAudioToFile(item.id, product.id, product.audioDataUrl);
+            changed = true;
+          } catch (e) {
+            console.warn(`[migration] Failed to extract audio for product ${product.id}:`, e instanceof Error ? e.message : e);
+          }
+        }
+      }
+    }
+
+    // 迁移角色音色：data: → file://
+    for (const character of audiobook.characters) {
+      if (character.voiceDataUrl?.startsWith("data:")) {
+        try {
+          character.voiceDataUrl = await saveAudioToFile(item.id, `voice-${character.id}`, character.voiceDataUrl);
+          changed = true;
+        } catch (e) {
+          console.warn(`[migration] Failed to extract voice for character ${character.id}:`, e instanceof Error ? e.message : e);
+        }
+      }
+      if (character.referenceAudioDataUrl?.startsWith("data:")) {
+        try {
+          character.referenceAudioDataUrl = await saveAudioToFile(item.id, `ref-${character.id}`, character.referenceAudioDataUrl);
+          changed = true;
+        } catch (e) {
+          console.warn(`[migration] Failed to extract reference audio for character ${character.id}:`, e instanceof Error ? e.message : e);
+        }
+      }
+    }
+
+    if (changed) {
+      await writeJsonFile(filePath, workspace);
+      migratedCount++;
+      console.log(`[migration] Extracted inline audio from workspace: ${item.id} (${item.name})`);
+    }
+  }
+
+  if (migratedCount > 0) {
+    console.log(`[migration] Migrated ${migratedCount} audiobook workspace(s) with inline audio to files.`);
+  }
+
+  // 刷新 index.json，补充统计信息（characterCount、chapterCount 等）
+  await refreshIndex();
+}
+
+/** 刷新 index.json，为所有 workspace 补充统计信息 */
+async function refreshIndex(): Promise<void> {
+  const indexPath = path.join(workspacesDir, "index.json");
+  let index: WorkspaceIndex;
+  try {
+    const raw = await readFile(indexPath, "utf-8");
+    index = JSON.parse(raw) as WorkspaceIndex;
+  } catch {
+    return;
+  }
+
+  let changed = false;
+  for (const item of index.workspaces) {
+    // 如果已有统计信息，跳过
+    if (item.characterCount !== undefined || item.nodeCount !== undefined) continue;
+
+    try {
+      const raw = await readFile(path.join(workspacesDir, `${item.id}.json`), "utf-8");
+      const workspace = normalizeStoredWorkspace(JSON.parse(raw));
+      const enriched = buildWorkspaceIndexItem(workspace);
+      Object.assign(item, enriched);
+      changed = true;
+    } catch {
+      // 文件不存在，跳过
+    }
+  }
+
+  if (changed) {
+    await writeJsonFile(indexPath, index);
+    console.log("[migration] Refreshed index.json with workspace statistics.");
+  }
+}
+
 async function writeJsonFile(filePath: string, data: unknown): Promise<void> {
   const tempPath = `${filePath}.${process.pid}.${Date.now()}.${workspaceWriteSequence++}.tmp`;
   await writeFile(tempPath, JSON.stringify(data, null, 2), "utf-8");
@@ -2655,10 +4275,22 @@ function normalizeStoredSettings(value: unknown): StoredSettings {
     llm = { baseUrl: DEFAULT_LLM_BASE_URL, apiKey: "", modelName: DEFAULT_LLM_MODEL };
   }
 
+  // prompts
+  let prompts: StoredPromptTemplate[] = [];
+  const promptsRaw = candidate.prompts;
+  if (Array.isArray(promptsRaw)) {
+    prompts = promptsRaw.filter((p: unknown) => {
+      if (!p || typeof p !== "object") return false;
+      const obj = p as Record<string, unknown>;
+      return typeof obj.id === "string" && typeof obj.category === "string" && typeof obj.name === "string" && typeof obj.content === "string";
+    }) as StoredPromptTemplate[];
+  }
+
   return {
     ...(apiKey ? { apiKey } : {}),
     ...(apiEndpoint ? { apiEndpoint } : {}),
-    llm
+    llm,
+    prompts
   };
 }
 
@@ -2722,16 +4354,20 @@ function normalizeApiSettings(value: unknown): ApiSettings {
 
 async function updateWorkspace(workspaceId: string, update: (workspace: StoredWorkspace) => StoredWorkspace): Promise<StoredWorkspace> {
   const operation = workspaceWriteQueue.then(async () => {
-    const store = await readWorkspaceStoreNow();
-    const index = store.workspaces.findIndex((item) => item.id === workspaceId);
-    if (index === -1) {
-      throw Object.assign(new Error("Workspace not found."), { status: 404 });
+    // 直接读取单个 workspace 文件，避免加载所有 workspace
+    let current: StoredWorkspace;
+    try {
+      current = await readSingleWorkspace(workspaceId);
+    } catch (error) {
+      const code = typeof error === "object" && error && "code" in error ? (error as { code?: string }).code : "";
+      if (code === "ENOENT") {
+        throw Object.assign(new Error("Workspace not found."), { status: 404 });
+      }
+      throw error;
     }
 
-    const updated = update(store.workspaces[index]);
-    store.workspaces[index] = updated;
-    store.activeWorkspaceId = updated.id;
-    await writeWorkspaceStoreNow(store);
+    const updated = update(current);
+    await writeSingleWorkspaceAndUpdateIndex(updated);
     return updated;
   });
 
@@ -2826,7 +4462,7 @@ async function fetchTextWithTimeout(
 }
 
 async function generateAudiobookProductsInBatches(workspaceId: string, apiKey: string, apiEndpoint: string): Promise<void> {
-  const batchSize = 3;
+  const batchSize = 2; // 减少并发数量，降低内存压力
 
   while (true) {
     const batch = await updateAudiobookProducts(workspaceId, (workspace) => {
@@ -2847,26 +4483,51 @@ async function generateAudiobookProductsInBatches(workspaceId: string, apiKey: s
       return;
     }
 
-    await Promise.all(
-      batch.map(async (product) => {
-        const startMs = Date.now();
-        try {
-          const audioDataUrl = await synthesizeAudiobookProduct(workspaceId, product, apiKey, apiEndpoint);
+    // 逐个处理产品，避免同时加载多个音频到内存
+    for (const product of batch) {
+      if (product.isSoundEffect) {
+        await updateAudiobookProduct(workspaceId, product.id, (target) => {
+          target.status = "ready";
+          target.error = undefined;
+        });
+        continue;
+      }
+      // characterId 为空时，尝试按名称查找角色并回补 ID
+      if (!product.characterId && product.characterName) {
+        const resolved = await getAudiobookCharacterSnapshot(workspaceId, null, product.characterName);
+        if (resolved) {
           await updateAudiobookProduct(workspaceId, product.id, (target) => {
-            target.audioDataUrl = audioDataUrl;
-            target.status = "ready";
-            target.error = undefined;
-            target.elapsedMs = Date.now() - startMs;
+            target.characterId = resolved.id;
           });
-        } catch (error) {
-          await updateAudiobookProduct(workspaceId, product.id, (target) => {
-            target.status = "error";
-            target.error = error instanceof Error ? error.message : "生成失败";
-            target.elapsedMs = Date.now() - startMs;
-          });
+          product.characterId = resolved.id;
         }
-      })
-    );
+      }
+
+      const startMs = Date.now();
+      try {
+        const audioDataUrl = await synthesizeAudiobookProduct(workspaceId, product, apiKey, apiEndpoint);
+        // 音频存为独立文件，避免 workspace JSON 膨胀导致 OOM
+        const fileRef = await saveAudioToFile(workspaceId, product.id, audioDataUrl);
+        await updateAudiobookProduct(workspaceId, product.id, (target) => {
+          target.audioDataUrl = fileRef;
+          target.status = "ready";
+          target.error = undefined;
+          target.elapsedMs = Date.now() - startMs;
+        });
+      } catch (error) {
+        await updateAudiobookProduct(workspaceId, product.id, (target) => {
+          target.status = "error";
+          target.error = error instanceof Error ? error.message : "生成失败";
+          target.elapsedMs = Date.now() - startMs;
+        });
+      }
+
+      // 每个产品处理完后短暂延迟，让 GC 有机会回收内存
+      await delay(100);
+    }
+
+    // 每批次处理完后更长延迟，让 GC 充分回收
+    await delay(500);
   }
 }
 
@@ -2876,9 +4537,15 @@ async function synthesizeAudiobookProduct(
   apiKey: string,
   apiEndpoint: string
 ): Promise<string> {
-  const character = await getAudiobookCharacterSnapshot(workspaceId, product.characterId);
+  const character = await getAudiobookCharacterSnapshot(workspaceId, product.characterId, product.characterName);
   if (!character?.voiceDataUrl) {
     throw new Error(`${product.characterName || "当前角色"}缺少可复用音色，请先在音色库生成或上传参考音频。`);
+  }
+
+  // 将文件引用解析为 base64 data URL（voiceDataUrl 可能是 file:// 引用）
+  const resolvedVoiceUrl = await resolveAudioDataUrl(character.voiceDataUrl);
+  if (!resolvedVoiceUrl) {
+    throw new Error(`${product.characterName || "当前角色"}的音色文件不存在，请重新生成音色。`);
   }
 
   const payload: MimoPayload = {
@@ -2889,7 +4556,7 @@ async function synthesizeAudiobookProduct(
     ],
     audio: {
       format: "wav",
-      voice: character.voiceDataUrl
+      voice: resolvedVoiceUrl
     }
   };
 
@@ -2902,19 +4569,21 @@ async function synthesizeAudiobookProduct(
     throw new Error(`voiceclone失败：HTTP ${upstreamResponse.status}`);
   }
 
-  const audioData = extractAudioData(parseJson(responseText));
-  if (!audioData) {
-    throw new Error("voiceclone响应中没有音频数据");
+  let parsed: unknown;
+  try {
+    parsed = parseJson(responseText);
+    const audioData = extractAudioData(parsed);
+    if (!audioData) {
+      throw new Error("voiceclone响应中没有音频数据");
+    }
+    return `data:audio/wav;base64,${audioData}`;
+  } finally {
+    // 释放大对象引用
+    parsed = null;
   }
-
-  return `data:audio/wav;base64,${audioData}`;
 }
 
-async function getAudiobookCharacterSnapshot(workspaceId: string, characterId: string | null): Promise<AudiobookCharacter | null> {
-  if (!characterId) {
-    return null;
-  }
-
+async function getAudiobookCharacterSnapshot(workspaceId: string, characterId: string | null, characterName?: string): Promise<AudiobookCharacter | null> {
   // 直接读取单个 workspace 文件，避免加载所有 workspace
   const filePath = path.join(workspacesDir, `${workspaceId}.json`);
   try {
@@ -2923,10 +4592,60 @@ async function getAudiobookCharacterSnapshot(workspaceId: string, characterId: s
     if (workspace.type !== "audiobook") {
       return null;
     }
-    const character = workspace.characters.find((item) => item.id === characterId);
-    return character ? { ...character } : null;
+    // 优先按 ID 匹配
+    if (characterId) {
+      const character = workspace.characters.find((item) => item.id === characterId);
+      if (character) return { ...character };
+    }
+    // ID 匹配失败时，按名称或别名回退匹配
+    if (characterName) {
+      const normalizedName = characterName.trim();
+      if (normalizedName) {
+        const fallback = workspace.characters.find((item) =>
+          item.name === normalizedName || item.aliases.some((alias) => alias === normalizedName)
+        );
+        if (fallback) return { ...fallback };
+      }
+    }
+    return null;
   } catch {
     return null;
+  }
+}
+
+/**
+ * 从 segment 同步最新的角色绑定信息到 product。
+ * 用户可能在产品创建后修改了 segment 的角色分配，retry 时需要同步。
+ */
+async function syncProductCharacterFromSegment(
+  workspaceId: string,
+  product: AudiobookProduct
+): Promise<{ characterId: string | null; characterName: string }> {
+  try {
+    const filePath = path.join(workspacesDir, `${workspaceId}.json`);
+    const raw = await readFile(filePath, "utf-8");
+    const workspace = normalizeStoredWorkspace(JSON.parse(raw));
+    if (workspace.type !== "audiobook") {
+      return { characterId: product.characterId, characterName: product.characterName };
+    }
+    const chapter = workspace.chapters.find((c) => c.id === workspace.activeChapterId);
+    if (!chapter) {
+      return { characterId: product.characterId, characterName: product.characterName };
+    }
+    const segment = chapter.segments.find((s) => s.id === product.segmentId);
+    if (!segment) {
+      return { characterId: product.characterId, characterName: product.characterName };
+    }
+    // segment 有角色绑定时，使用 segment 的最新绑定
+    if (segment.characterId || segment.characterName) {
+      return {
+        characterId: segment.characterId ?? product.characterId,
+        characterName: segment.characterName || product.characterName
+      };
+    }
+    return { characterId: product.characterId, characterName: product.characterName };
+  } catch {
+    return { characterId: product.characterId, characterName: product.characterName };
   }
 }
 
@@ -2934,19 +4653,23 @@ async function updateAudiobookProduct(
   workspaceId: string,
   productId: string,
   update: (product: AudiobookProduct, workspace: StoredAudiobookWorkspace) => void
-): Promise<AudiobookProduct> {
-  const product = await updateAudiobookProducts(workspaceId, (workspace) => {
-    const chapter = getActiveAudiobookChapter(workspace);
-    const target = chapter.products.find((item) => item.id === productId);
-    if (!target) {
-      throw Object.assign(new Error("Audiobook product not found."), { status: 404 });
-    }
-    update(target, workspace);
-    chapter.updatedAt = new Date().toISOString();
-    syncAudiobookWorkspaceFromChapter(workspace, chapter);
-    return { ...target };
-  });
-  return product;
+): Promise<AudiobookProduct | null> {
+  try {
+    const product = await updateAudiobookProducts(workspaceId, (workspace) => {
+      const chapter = getActiveAudiobookChapter(workspace);
+      const target = chapter.products.find((item) => item.id === productId);
+      if (!target) {
+        return null;
+      }
+      update(target, workspace);
+      chapter.updatedAt = new Date().toISOString();
+      syncAudiobookWorkspaceFromChapter(workspace, chapter);
+      return { ...target };
+    });
+    return product;
+  } catch {
+    return null;
+  }
 }
 
 async function updateAudiobookProducts<T>(workspaceId: string, update: (workspace: StoredAudiobookWorkspace) => T): Promise<T> {
@@ -3176,6 +4899,36 @@ function normalizeStoredWorkspace(raw: Record<string, unknown>): StoredWorkspace
   // 向后兼容：旧数据没有 type 字段，默认为 board
   const type = (raw.type as string) || "board";
 
+  if (type === "novel") {
+    const np = (raw.novelProject || raw) as Record<string, unknown>;
+    const now = new Date().toISOString();
+    const novelProject = {
+      // 保留磁盘上所有字段（worldView, locations, factions 等客户端扩展字段）
+      ...np,
+      // 覆盖/确保类型安全的基本字段
+      id: String(np.id || raw.id || createId("novel")),
+      title: String(np.title || raw.name || "未命名小说"),
+      type: "novel" as const,
+      inspiration: String(np.inspiration || ""),
+      intro: String(np.intro || ""),
+      characters: Array.isArray(np.characters) ? np.characters as NovelCharacter[] : [],
+      outline: String(np.outline || ""),
+      chapters: Array.isArray(np.chapters) ? np.chapters as NovelChapter[] : [],
+      narratorStyle: np.narratorStyle as NarratorStyle | undefined,
+      segments: Array.isArray(np.segments) ? np.segments as NovelSegment[] : undefined,
+      createdAt: String(np.createdAt || raw.createdAt || now),
+      updatedAt: String(np.updatedAt || raw.updatedAt || now)
+    };
+    return {
+      id: String(raw.id || novelProject.id),
+      type: "novel",
+      name: String(raw.name || novelProject.title),
+      createdAt: String(raw.createdAt || now),
+      updatedAt: String(raw.updatedAt || now),
+      novelProject
+    };
+  }
+
   if (type === "audiobook") {
     const chapters = Array.isArray(raw.chapters) && raw.chapters.length > 0
       ? raw.chapters.map((item, index) => normalizeAudiobookChapter(item as Record<string, unknown>, `章节 ${index + 1}`))
@@ -3192,6 +4945,14 @@ function normalizeStoredWorkspace(raw: Record<string, unknown>): StoredWorkspace
             updatedAt: String(raw.updatedAt || "")
           }, "章节 1")
         ];
+    for (const chapter of chapters) {
+      for (const product of chapter.products) {
+        if (product.status === "generating") {
+          product.status = "error";
+          product.error = "生成被中断，请重试";
+        }
+      }
+    }
     const activeChapterId = String(raw.activeChapterId || chapters[0]?.id || "");
     const activeChapter = chapters.find((chapter) => chapter.id === activeChapterId) ?? chapters[0];
     const characters = ensureNarratorCharacter(Array.isArray(raw.characters) ? raw.characters as AudiobookCharacter[] : []);

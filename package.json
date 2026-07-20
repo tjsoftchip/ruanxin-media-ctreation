@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "concurrently -k -n server,client -c cyan,magenta \"npm:dev:server\" \"npm:dev:client\"",
     "dev:client": "vite --host 0.0.0.0",
-    "dev:server": "tsx watch server/index.ts",
+    "dev:server": "node --max-old-space-size=4096 node_modules/tsx/dist/cli.mjs watch server/index.ts",
     "build": "tsc -b && vite build && esbuild server/index.ts --bundle --platform=node --format=cjs --target=node22 --outfile=build/server/index.cjs",
     "preview": "vite preview --host 0.0.0.0",
     "electron": "npm run build && electron electron/main.cjs",
@@ -63,7 +63,7 @@
     "@types/node": "^24.7.2",
     "@types/react": "^19.2.2",
     "@types/react-dom": "^19.2.2",
-    "electron": "^41.3.0",
+    "electron": "^41.8.0",
     "electron-builder": "^26.8.1",
     "tsx": "^4.20.6",
     "typescript": "^5.9.3"

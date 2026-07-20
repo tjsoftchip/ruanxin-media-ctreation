@@ -47,11 +47,15 @@ import {
   Square,
   Trash2,
   Wand2,
-  X
+  X,
+  FileText
 } from "lucide-react";
 import { ChangeEvent, MouseEvent, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getBezierPath } from "@xyflow/react";
 import JSZip from "jszip";
+import NovelConsole from "./components/novel/NovelConsole";
+import { PromptManager } from "./components/PromptManager";
+import type { NovelProject, PromptTemplate } from "./types/novel";
 
 type StatusResponse = {
   ok: boolean;
@@ -70,7 +74,7 @@ type ApiSettingsResponse = {
 type WorkspaceSummary = {
   id: string;
   name: string;
-  type: "board" | "audiobook";
+  type: "board" | "audiobook" | "novel";
   createdAt: string;
   updatedAt: string;
   nodeCount?: number;
@@ -79,6 +83,8 @@ type WorkspaceSummary = {
   characterCount?: number;
   segmentCount?: number;
   phase?: string;
+  chapterCount?: number;
+  wordCount?: number;
 };
 
 type BoardWorkspacePayload = {
@@ -122,6 +128,7 @@ type AudiobookSegment = {
   characterName: string;
   emotion: string;
   isAutoAnnotated: boolean;
+  isSoundEffect?: boolean;
 };
 
 type AudiobookProduct = {
@@ -137,6 +144,7 @@ type AudiobookProduct = {
   elapsedMs?: number;
   createdAt: string;
   synthesisMethod: "voiceClone" | "voiceDesign";
+  isSoundEffect?: boolean;
 };
 
 type AudiobookChapter = {
@@ -167,7 +175,16 @@ type AudiobookWorkspacePayload = {
   chapters: AudiobookChapter[];
 };
 
-type WorkspacePayload = BoardWorkspacePayload | AudiobookWorkspacePayload;
+type NovelWorkspacePayload = {
+  id: string;
+  type: "novel";
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+  novelProject: NovelProject;
+};
+
+type WorkspacePayload = BoardWorkspacePayload | AudiobookWorkspacePayload | NovelWorkspacePayload;
 
 type WorkspacesResponse = {
   activeWorkspaceId: string | null;
@@ -312,7 +329,7 @@ function StudioApp() {
   const [menu, setMenu] = useState<{ x: number; y: number; flowX: number; flowY: number } | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [isStashOpen, setIsStashOpen] = useState(false);
-  const [boardDialog, setBoardDialog] = useState<"choice" | "smart" | "audiobook" | null>(null);
+  const [boardDialog, setBoardDialog] = useState<"choice" | "smart" | "audiobook" | "novel" | "import-novel" | null>(null);
   const flowRef = useRef<ReactFlowInstance<StudioNode, StudioEdge> | null>(null);
   const saveTimerRef = useRef<number | null>(null);
   const [apiKey, setApiKey] = useState<string>(() => localStorage.getItem(API_KEY_STORAGE_KEY) || DEFAULT_API_KEY);
@@ -323,7 +340,13 @@ function StudioApp() {
   const [topbarCollapsed, setTopbarCollapsed] = useState(false);
   const [showDefaultKeyWarning, setShowDefaultKeyWarning] = useState(true);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<"tts" | "llm">("tts");
+  const [settingsTab, setSettingsTab] = useState<"tts" | "llm" | "prompts">("tts");
+  const [customPrompts, setCustomPrompts] = useState<PromptTemplate[]>(() => {
+    try {
+      const stored = localStorage.getItem("mimo-custom-prompts");
+      return stored ? JSON.parse(stored) : [];
+    } catch { return []; }
+  });
   const [llmBaseUrl, setLlmBaseUrl] = useState<string>(() => localStorage.getItem(LLM_BASE_URL_STORAGE_KEY) || DEFAULT_LLM_BASE_URL);
   const [llmApiKey, setLlmApiKey] = useState<string>(() => localStorage.getItem(LLM_API_KEY_STORAGE_KEY) || "");
   const [llmModelName, setLlmModelName] = useState<string>(() => localStorage.getItem(LLM_MODEL_STORAGE_KEY) || DEFAULT_LLM_MODEL);
@@ -332,8 +355,24 @@ function StudioApp() {
   const [modelsError, setModelsError] = useState<string | null>(null);
   const topbarHoverTimerRef = useRef<number | null>(null);
 
+  // ---- 有声书导出对话框状态 ----
+  type ExportCheckChapter = { id: string; title: string; order: number; charCount: number; isNew: boolean; isModified: boolean };
+  type ExportCheckResult = { existingWorkspace: { id: string; name: string } | null; chapters: ExportCheckChapter[] };
+  const [showExportDialog, setShowExportDialog] = useState(false);
+  const [exportCheckResult, setExportCheckResult] = useState<ExportCheckResult | null>(null);
+  const [exportMode, setExportMode] = useState<"new" | "merge">("merge");
+  const [exportSelectedChapters, setExportSelectedChapters] = useState<Set<string>>(new Set());
+  const [isExporting, setIsExporting] = useState(false);
+
   const autoSaveKey = useMemo(() => {
     if (!activeWorkspace) return "";
+    if (activeWorkspace.type === "novel") {
+      return JSON.stringify({
+        id: activeWorkspace.id,
+        name: activeWorkspace.name,
+        novelProject: activeWorkspace.novelProject
+      });
+    }
     if (activeWorkspace.type === "audiobook") {
       return JSON.stringify({
         id: activeWorkspace.id,
@@ -506,6 +545,20 @@ function StudioApp() {
       if (!settings.configured && !localKey) {
         setShowApiKeyModal(true);
       }
+
+      // 加载自定义提示词
+      try {
+        const promptsRes = await fetch("/api/prompts");
+        if (promptsRes.ok) {
+          const serverPrompts = (await promptsRes.json()) as PromptTemplate[];
+          if (Array.isArray(serverPrompts) && serverPrompts.length > 0) {
+            setCustomPrompts(serverPrompts);
+            localStorage.setItem("mimo-custom-prompts", JSON.stringify(serverPrompts));
+          }
+        }
+      } catch (e) {
+        console.warn("[settings] failed to load prompts", e);
+      }
     } catch (error) {
       console.warn("[settings] failed to load API settings", error);
       if (!localStorage.getItem(API_KEY_STORAGE_KEY)) {
@@ -594,6 +647,17 @@ function StudioApp() {
     }
   }
 
+  function handleCustomPromptsChange(newPrompts: PromptTemplate[]) {
+    setCustomPrompts(newPrompts);
+    localStorage.setItem("mimo-custom-prompts", JSON.stringify(newPrompts));
+    // 异步同步到服务器
+    fetch("/api/prompts", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(newPrompts),
+    }).catch((err) => console.warn("[prompts] failed to sync to server", err));
+  }
+
   function openApiKeyModal() {
     setApiKeyInput(apiKey);
     setApiEndpointInput(apiEndpoint);
@@ -620,7 +684,7 @@ function StudioApp() {
   }
 
   async function loadWorkspace(id: string) {
-    const response = await fetch(`/api/workspaces/${id}`);
+    const response = await fetch(`/api/workspaces/${id}?excludeAudio=true`);
     if (!response.ok) {
       throw new Error(`加载画板失败：HTTP ${response.status}`);
     }
@@ -672,10 +736,30 @@ function StudioApp() {
     await loadWorkspaceList(workspace.id);
   }
 
+  async function createNovelWorkspace(data: { title: string }) {
+    const response = await fetch("/api/novel", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-API-Key": apiKey, "X-API-Endpoint": apiEndpoint },
+      body: JSON.stringify(data)
+    });
+    const workspace = (await response.json()) as NovelWorkspacePayload & { error?: string };
+    if (!response.ok) {
+      throw new Error(workspace.error || "创建小说失败");
+    }
+    await loadWorkspaceList(workspace.id);
+  }
+
   function patchAudiobook(patch: Partial<AudiobookWorkspacePayload>) {
     setActiveWorkspace((workspace) => {
       if (!workspace || workspace.type !== "audiobook") return workspace;
       return { ...workspace, ...patch } as AudiobookWorkspacePayload;
+    });
+  }
+
+  function patchNovel(patch: Partial<NovelWorkspacePayload>) {
+    setActiveWorkspace((workspace) => {
+      if (!workspace || workspace.type !== "novel") return workspace;
+      return { ...workspace, ...patch } as NovelWorkspacePayload;
     });
   }
 
@@ -703,6 +787,35 @@ function StudioApp() {
     const result = (await response.json()) as { workspace?: AudiobookWorkspacePayload; error?: string };
     if (!response.ok || !result.workspace) {
       throw new Error(result.error || "切换章节失败");
+    }
+    setActiveWorkspace(result.workspace);
+  }
+
+  async function editAudiobookChapter(chapterId: string, data: { title: string; novelText: string; characterHints: string }) {
+    if (!activeWorkspace || activeWorkspace.type !== "audiobook") throw new Error("工作区状态异常");
+    const workspaceId = activeWorkspace.id;
+    const response = await fetch(`/api/audiobook/${workspaceId}/chapters/${chapterId}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", "X-API-Key": apiKey, "X-API-Endpoint": apiEndpoint },
+      body: JSON.stringify(data)
+    });
+    const result = (await response.json()) as { workspace?: AudiobookWorkspacePayload; error?: string };
+    if (!response.ok || !result.workspace) {
+      throw new Error(result.error || "编辑章节失败");
+    }
+    setActiveWorkspace(result.workspace);
+  }
+
+  async function deleteAudiobookChapter(chapterId: string) {
+    if (!activeWorkspace || activeWorkspace.type !== "audiobook") throw new Error("工作区状态异常");
+    const workspaceId = activeWorkspace.id;
+    const response = await fetch(`/api/audiobook/${workspaceId}/chapters/${chapterId}`, {
+      method: "DELETE",
+      headers: { "X-API-Key": apiKey, "X-API-Endpoint": apiEndpoint }
+    });
+    const result = (await response.json()) as { workspace?: AudiobookWorkspacePayload; error?: string };
+    if (!response.ok || !result.workspace) {
+      throw new Error(result.error || "删除章节失败");
     }
     setActiveWorkspace(result.workspace);
   }
@@ -979,15 +1092,35 @@ function StudioApp() {
         };
       });
     }
-    if (!response.ok && !result.product) {
-      throw new Error(result.error || "重试生成失败");
+    if (!response.ok) {
+      throw new Error(result.error || result.product?.error || "重试生成失败");
     }
   }
+
+  // 按需加载单个产品的音频数据
+  async function loadProductAudio(workspaceId: string, productId: string): Promise<string | null> {
+    try {
+      const response = await fetch(`/api/audiobook/${workspaceId}/products/${productId}/audio`);
+      if (!response.ok) {
+        return null;
+      }
+      const result = (await response.json()) as { audioDataUrl: string };
+      return result.audioDataUrl;
+    } catch {
+      return null;
+    }
+  }
+
+  // 将 loadProductAudio 传递给 AudiobookConsole
+  const handleLoadProductAudio = useCallback(async (workspaceId: string, productId: string): Promise<string | null> => {
+    return loadProductAudio(workspaceId, productId);
+  }, []);
 
   async function pollAudiobookGeneration(workspaceId: string) {
     for (let attempt = 0; attempt < 240; attempt++) {
       await wait(1500);
-      const response = await fetch(`/api/workspaces/${workspaceId}`);
+      // 使用 excludeAudio=true 避免加载音频数据导致 OOM
+      const response = await fetch(`/api/workspaces/${workspaceId}?excludeAudio=true`);
       if (!response.ok) {
         throw new Error(`刷新有声书生成进度失败：HTTP ${response.status}`);
       }
@@ -1003,6 +1136,15 @@ function StudioApp() {
       });
 
       if (!workspace.products.some((product) => product.status === "pending" || product.status === "generating")) {
+        // 生成完成后，重新加载 workspace 数据（音频按需加载，避免 OOM）
+        const fullResponse = await fetch(`/api/workspaces/${workspaceId}?excludeAudio=true`);
+        if (fullResponse.ok) {
+          const fullWorkspace = (await fullResponse.json()) as WorkspacePayload;
+          setActiveWorkspace((current) => {
+            if (!current || current.type !== "audiobook" || current.id !== workspaceId) return current;
+            return fullWorkspace;
+          });
+        }
         return;
       }
     }
@@ -1034,16 +1176,35 @@ function StudioApp() {
     setIsSaving(true);
     try {
       let body: Record<string, unknown>;
-      if (activeWorkspace.type === "audiobook") {
+      if (activeWorkspace.type === "novel") {
+        body = {
+          name: activeWorkspace.name,
+          novelProject: activeWorkspace.novelProject
+        };
+      } else if (activeWorkspace.type === "audiobook") {
+        // 保存时剥离 base64 音频数据（已在服务端持久化，无需重复发送，避免请求体过大）
+        const stripAudio = (product: Record<string, unknown>) => {
+          const { audioDataUrl: _audio, ...rest } = product;
+          return rest;
+        };
+        const productsForSave = activeWorkspace.products.map((product) => stripAudio(product as Record<string, unknown>));
+        const charactersForSave = activeWorkspace.characters.map((character) => {
+          const { voiceDataUrl: _voice, referenceAudioDataUrl: _ref, ...rest } = character as Record<string, unknown>;
+          return rest;
+        });
+        const chaptersForSave = activeWorkspace.chapters.map((chapter) => ({
+          ...chapter,
+          products: chapter.products.map((product) => stripAudio(product as Record<string, unknown>))
+        }));
         body = {
           name: activeWorkspace.name,
           activeChapterId: activeWorkspace.activeChapterId,
           novelText: activeWorkspace.novelText,
           characterHints: activeWorkspace.characterHints,
-          characters: activeWorkspace.characters,
+          characters: charactersForSave,
           segments: activeWorkspace.segments,
-          products: activeWorkspace.products,
-          chapters: activeWorkspace.chapters,
+          products: productsForSave,
+          chapters: chaptersForSave,
           phase: activeWorkspace.phase,
           baseUpdatedAt: activeWorkspace.updatedAt
         };
@@ -1070,6 +1231,17 @@ function StudioApp() {
         if (!current || current.id !== saved.id) return current;
         if (current.type === "audiobook" && saved.type === "audiobook") {
           return saved;
+        }
+        // 小说类型：合并当前未保存的编辑到服务端响应中，避免保存期间的用户编辑丢失
+        if (current.type === "novel" && saved.type === "novel") {
+          return {
+            ...saved,
+            novelProject: {
+              ...saved.novelProject,
+              ...current.novelProject,
+              updatedAt: saved.novelProject.updatedAt
+            }
+          };
         }
         return saved;
       });
@@ -1497,9 +1669,22 @@ function StudioApp() {
                 <Sparkles size={14} />
                 LLM 语言模型
               </button>
+              <button
+                type="button"
+                className={`settings-tab ${settingsTab === "prompts" ? "active" : ""}`}
+                onClick={() => setSettingsTab("prompts")}
+              >
+                <FileText size={14} />
+                提示词管理
+              </button>
             </div>
-            <div className="api-key-modal-body">
-              {settingsTab === "tts" ? (
+            <div className="api-key-modal-body" style={settingsTab === "prompts" ? { overflow: "auto", maxHeight: "calc(100vh - 200px)" } : undefined}>
+              {settingsTab === "prompts" ? (
+                <PromptManager
+                  prompts={customPrompts}
+                  onChange={handleCustomPromptsChange}
+                />
+              ) : settingsTab === "tts" ? (
                 <>
                   <p className="api-key-modal-hint">
                     请输入您的 MiMo API Key。可前往{" "}
@@ -1618,13 +1803,190 @@ function StudioApp() {
             </div>
             <div className="api-key-modal-footer">
               <button type="button" className="api-key-btn-cancel" onClick={closeApiKeyModal}>
-                取消
+                {settingsTab === "prompts" ? "关闭" : "取消"}
               </button>
-              <button type="button" className="api-key-btn-save" onClick={saveApiKey}>
-                保存
-              </button>
+              {settingsTab !== "prompts" && (
+                <button type="button" className="api-key-btn-save" onClick={saveApiKey}>
+                  保存
+                </button>
+              )}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* ---- 有声书导出对话框 ---- */}
+      {showExportDialog && exportCheckResult && (
+        <div className="modal-backdrop" onClick={() => setShowExportDialog(false)}>
+          <section className="board-modal" style={{ width: "min(560px, calc(100vw - 48px))" }} onClick={(e) => e.stopPropagation()}>
+            <header className="modal-header">
+              <div>
+                <strong>导出到有声书</strong>
+                <span style={{ fontSize: 12, opacity: 0.6 }}>发现已有工作区「{exportCheckResult.existingWorkspace?.name}」</span>
+              </div>
+              <button className="icon-button" type="button" onClick={() => setShowExportDialog(false)}>
+                <X size={16} />
+              </button>
+            </header>
+
+            <div style={{ padding: "12px 0" }}>
+              {/* 模式选择 */}
+              <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
+                <button
+                  type="button"
+                  onClick={() => setExportMode("new")}
+                  style={{
+                    flex: 1, padding: "10px 12px", borderRadius: 8, cursor: "pointer", fontSize: 13,
+                    border: `1px solid ${exportMode === "new" ? "rgba(197,164,93,0.6)" : "rgba(255,255,255,0.1)"}`,
+                    background: exportMode === "new" ? "rgba(197,164,93,0.12)" : "rgba(255,255,255,0.03)",
+                    color: exportMode === "new" ? "#c5a45d" : "rgba(255,255,255,0.7)",
+                    transition: "all 0.15s",
+                  }}
+                >
+                  <div style={{ fontWeight: 600, marginBottom: 4 }}>新建有声书</div>
+                  <div style={{ fontSize: 11, opacity: 0.6 }}>创建一个全新的有声书工作区</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setExportMode("merge")}
+                  style={{
+                    flex: 1, padding: "10px 12px", borderRadius: 8, cursor: "pointer", fontSize: 13,
+                    border: `1px solid ${exportMode === "merge" ? "rgba(197,164,93,0.6)" : "rgba(255,255,255,0.1)"}`,
+                    background: exportMode === "merge" ? "rgba(197,164,93,0.12)" : "rgba(255,255,255,0.03)",
+                    color: exportMode === "merge" ? "#c5a45d" : "rgba(255,255,255,0.7)",
+                    transition: "all 0.15s",
+                  }}
+                >
+                  <div style={{ fontWeight: 600, marginBottom: 4 }}>增量更新</div>
+                  <div style={{ fontSize: 11, opacity: 0.6 }}>在已有工作区中更新/追加章节</div>
+                </button>
+              </div>
+
+              {/* 增量模式：章节选择列表 */}
+              {exportMode === "merge" && (
+                <>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const allIds = exportCheckResult.chapters.map((c) => c.id);
+                        const allSelected = allIds.every((id) => exportSelectedChapters.has(id));
+                        setExportSelectedChapters(allSelected ? new Set() : new Set(allIds));
+                      }}
+                      style={{ background: "none", border: "none", color: "#c5a45d", cursor: "pointer", fontSize: 12 }}
+                    >
+                      {exportCheckResult.chapters.every((c) => exportSelectedChapters.has(c.id)) ? "取消全选" : "全选"}
+                    </button>
+                    <span style={{ fontSize: 12, opacity: 0.5 }}>
+                      已选 {exportSelectedChapters.size} / {exportCheckResult.chapters.length} 章
+                    </span>
+                  </div>
+                  <div style={{ maxHeight: "40vh", overflowY: "auto", display: "flex", flexDirection: "column", gap: 2 }}>
+                    {[...exportCheckResult.chapters]
+                      .sort((a, b) => a.order - b.order)
+                      .map((ch) => (
+                        <label
+                          key={ch.id}
+                          style={{
+                            display: "flex", alignItems: "center", gap: 8, padding: "8px 10px", borderRadius: 6,
+                            cursor: "pointer", fontSize: 13,
+                            background: exportSelectedChapters.has(ch.id) ? "rgba(197,164,93,0.08)" : "transparent",
+                            transition: "background 0.1s",
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={exportSelectedChapters.has(ch.id)}
+                            onChange={() => {
+                              setExportSelectedChapters((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(ch.id)) next.delete(ch.id);
+                                else next.add(ch.id);
+                                return next;
+                              });
+                            }}
+                            style={{ accentColor: "#c5a45d", width: 14, height: 14, cursor: "pointer" }}
+                          />
+                          <span style={{ opacity: 0.5, minWidth: 24, textAlign: "right", fontSize: 12 }}>{ch.order + 1}</span>
+                          <span style={{ flex: 1 }}>{ch.title || "未命名章节"}</span>
+                          <span style={{ fontSize: 11, opacity: 0.4 }}>{ch.charCount} 字</span>
+                          {ch.isNew && (
+                            <span style={{ fontSize: 10, padding: "1px 6px", borderRadius: 4, background: "rgba(76,175,80,0.2)", color: "#66bb6a" }}>新增</span>
+                          )}
+                          {ch.isModified && (
+                            <span style={{ fontSize: 10, padding: "1px 6px", borderRadius: 4, background: "rgba(255,167,38,0.2)", color: "#ffa726" }}>已修改</span>
+                          )}
+                          {!ch.isNew && !ch.isModified && (
+                            <span style={{ fontSize: 10, padding: "1px 6px", borderRadius: 4, background: "rgba(255,255,255,0.05)", color: "rgba(255,255,255,0.3)" }}>无变化</span>
+                          )}
+                        </label>
+                      ))}
+                  </div>
+                </>
+              )}
+
+              {/* 新建模式提示 */}
+              {exportMode === "new" && (
+                <div style={{ padding: 16, textAlign: "center", opacity: 0.5, fontSize: 13 }}>
+                  将创建一个全新的有声书工作区，包含所有 {exportCheckResult.chapters.length} 个章节。
+                </div>
+              )}
+            </div>
+
+            <div className="modal-actions">
+              <button type="button" className="api-key-btn-cancel" onClick={() => setShowExportDialog(false)}>
+                取消
+              </button>
+              <button
+                type="button"
+                className="run-button"
+                disabled={isExporting || (exportMode === "merge" && exportSelectedChapters.size === 0)}
+                style={{
+                  opacity: isExporting || (exportMode === "merge" && exportSelectedChapters.size === 0) ? 0.4 : 1,
+                  cursor: isExporting || (exportMode === "merge" && exportSelectedChapters.size === 0) ? "not-allowed" : "pointer",
+                  display: "flex", alignItems: "center", gap: 6,
+                }}
+                onClick={async () => {
+                  if (!activeWorkspace) return;
+                  setIsExporting(true);
+                  try {
+                    // 确保最新数据已持久化到磁盘
+                    await saveWorkspace();
+
+                    const body: Record<string, unknown> = { mode: exportMode };
+                    if (exportMode === "merge" && exportCheckResult.existingWorkspace) {
+                      body.targetWorkspaceId = exportCheckResult.existingWorkspace.id;
+                      body.chapterIds = [...exportSelectedChapters];
+                    }
+                    const response = await fetch(`/api/novel/${activeWorkspace.id}/export-audiobook`, {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json", "X-API-Key": apiKey },
+                      body: JSON.stringify(body),
+                    });
+                    const result = (await response.json()) as { workspace?: WorkspacePayload; error?: string; summary?: Record<string, unknown> };
+                    if (!response.ok) throw new Error(result.error || "导出失败");
+                    if (result.workspace) {
+                      await loadWorkspaceList(result.workspace.id);
+                      setShowExportDialog(false);
+                      const s = result.summary;
+                      if (exportMode === "merge") {
+                        window.alert(`增量更新成功！\n\n更新章节：${s?.chaptersUpdated ?? 0} 章\n新增章节：${s?.chaptersAdded ?? 0} 章`);
+                      } else {
+                        window.alert(`导出成功！已创建有声书工作区。`);
+                      }
+                    }
+                  } catch (err) {
+                    window.alert(`导出失败：${err instanceof Error ? err.message : String(err)}`);
+                  } finally {
+                    setIsExporting(false);
+                  }
+                }}
+              >
+                {isExporting ? <Loader2 size={14} style={{ animation: "spin 1s linear infinite" }} /> : <FileAudio size={14} />}
+                {isExporting ? "导出中..." : exportMode === "merge" ? `更新 ${exportSelectedChapters.size} 章` : "新建有声书"}
+              </button>
+            </div>
+          </section>
         </div>
       )}
 
@@ -1632,12 +1994,12 @@ function StudioApp() {
         <aside className={`board-sidebar ${sidebarCollapsed ? "collapsed" : ""}`}>
           <div className="sidebar-title">
             <PanelTop size={17} />
-            <span>画板库</span>
+            <span>项目库</span>
             <button
               className="sidebar-toggle"
               type="button"
               onClick={() => setSidebarCollapsed((value) => !value)}
-              title={sidebarCollapsed ? "展开画板库" : "折叠画板库"}
+              title={sidebarCollapsed ? "展开项目库" : "折叠项目库"}
             >
               {sidebarCollapsed ? <ChevronRight size={14} /> : <ChevronLeft size={14} />}
             </button>
@@ -1646,7 +2008,7 @@ function StudioApp() {
             <>
               <button className="new-board" type="button" onClick={() => setBoardDialog("choice")}>
                 <Plus size={16} />
-                新建画板
+                新建项目
               </button>
               <div className="board-list">
                 {workspaces.map((workspace) => (
@@ -1658,12 +2020,15 @@ function StudioApp() {
                     >
                       <strong>
                         {workspace.type === "audiobook" ? <BookOpen size={14} style={{ marginRight: 6, verticalAlign: "middle" }} /> : null}
+                        {workspace.type === "novel" ? <BookPlus size={14} style={{ marginRight: 6, verticalAlign: "middle" }} /> : null}
                         {workspace.name}
                       </strong>
                       <span>
-                        {workspace.type === "audiobook"
-                          ? `${workspace.characterCount ?? 0} 角色 / ${workspace.segmentCount ?? 0} 段落`
-                          : `${workspace.nodeCount ?? 0} 节点 / ${workspace.edgeCount ?? 0} 连线`}
+                        {workspace.type === "novel"
+                          ? `${workspace.characterCount ?? 0} 角色 / ${workspace.chapterCount ?? 0} 章`
+                          : workspace.type === "audiobook"
+                            ? `${workspace.characterCount ?? 0} 角色 / ${workspace.segmentCount ?? 0} 段落`
+                            : `${workspace.nodeCount ?? 0} 节点 / ${workspace.edgeCount ?? 0} 连线`}
                       </span>
                     </button>
                     {workspace.id === activeWorkspace?.id && activeWorkspace.type === "board" && activeWorkspace.stashItems.length > 0 ? (
@@ -1686,7 +2051,54 @@ function StudioApp() {
           )}
         </aside>
 
-        {activeWorkspace?.type === "audiobook" ? (
+        {activeWorkspace?.type === "novel" ? (
+          <NovelConsole
+            workspace={activeWorkspace}
+            apiKey={apiKey}
+            apiEndpoint={apiEndpoint}
+            customPrompts={customPrompts}
+            onPatch={patchNovel}
+            onSave={saveWorkspace}
+            onExportToAudiobook={async () => {
+              if (!activeWorkspace) return;
+              try {
+                // 先确保最新数据已持久化到磁盘
+                await saveWorkspace();
+
+                // 检查是否存在同名有声书工作区
+                const checkRes = await fetch(`/api/novel/${activeWorkspace.id}/export-audiobook/check`);
+                if (!checkRes.ok) throw new Error("检查失败");
+                const checkData = (await checkRes.json()) as ExportCheckResult;
+
+                if (checkData.existingWorkspace) {
+                  // 存在同名工作区，弹出对话框让用户选择
+                  setExportCheckResult(checkData);
+                  setExportMode("merge");
+                  // 默认勾选新增和已修改的章节
+                  const defaultSelected = new Set(
+                    checkData.chapters.filter((c) => c.isNew || c.isModified).map((c) => c.id)
+                  );
+                  setExportSelectedChapters(defaultSelected);
+                  setShowExportDialog(true);
+                } else {
+                  // 不存在同名工作区，直接新建
+                  const response = await fetch(`/api/novel/${activeWorkspace.id}/export-audiobook`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json", "X-API-Key": apiKey }
+                  });
+                  const result = (await response.json()) as { workspace?: WorkspacePayload; error?: string; summary?: Record<string, unknown> };
+                  if (!response.ok) throw new Error(result.error || "导出失败");
+                  if (result.workspace) {
+                    await loadWorkspaceList(result.workspace.id);
+                    window.alert(`导出成功！已创建有声书工作区。`);
+                  }
+                }
+              } catch (err) {
+                window.alert(`导出失败：${err instanceof Error ? err.message : String(err)}`);
+              }
+            }}
+          />
+        ) : activeWorkspace?.type === "audiobook" ? (
           <AudiobookConsole
             workspace={activeWorkspace}
             apiKey={apiKey}
@@ -1694,6 +2106,8 @@ function StudioApp() {
             onPatch={patchAudiobook}
             onAddChapter={addAudiobookChapter}
             onActivateChapter={(chapterId) => void activateAudiobookChapter(chapterId)}
+            onEditChapter={(chapterId, data) => editAudiobookChapter(chapterId, data)}
+            onDeleteChapter={(chapterId) => deleteAudiobookChapter(chapterId)}
             onCreateCharacter={createAudiobookCharacter}
             onEditCharacter={editAudiobookCharacter}
             onDeleteCharacter={async (charId) => { await deleteAudiobookCharacter(charId); }}
@@ -1705,6 +2119,7 @@ function StudioApp() {
             onSaveWorkspace={saveWorkspace}
             onGenerate={generateAudiobookAudio}
             onRetryProduct={retryAudiobookProduct}
+            onLoadProductAudio={handleLoadProductAudio}
           />
         ) : (
           <section className="canvas-panel">
@@ -1753,7 +2168,12 @@ function StudioApp() {
           onCreateAudiobook={async (data) => {
             await createAudiobookWorkspace(data);
           }}
+          onCreateNovel={async (data) => {
+            await createNovelWorkspace(data);
+            setBoardDialog(null);
+          }}
           onSwitchMode={setBoardDialog}
+          loadWorkspaceList={loadWorkspaceList}
         />
       ) : null}
     </main>
@@ -1766,14 +2186,18 @@ function BoardCreateDialog({
   onCreateBlank,
   onCreateSmart,
   onCreateAudiobook,
-  onSwitchMode
+  onCreateNovel,
+  onSwitchMode,
+  loadWorkspaceList
 }: {
-  mode: "choice" | "smart" | "audiobook";
+  mode: "choice" | "smart" | "audiobook" | "novel" | "import-novel";
   onClose: () => void;
   onCreateBlank: () => void;
   onCreateSmart: (formData: FormData) => Promise<void>;
   onCreateAudiobook: (data: { novelText: string; characterHints: string }) => Promise<void>;
-  onSwitchMode: (mode: "choice" | "smart" | "audiobook") => void;
+  onCreateNovel: (data: { title: string }) => Promise<void>;
+  onSwitchMode: (mode: "choice" | "smart" | "audiobook" | "novel" | "import-novel") => void;
+  loadWorkspaceList: (preferredId?: string) => Promise<void>;
 }) {
   const [voiceFile, setVoiceFile] = useState<File | null>(null);
   const [voicePreviewUrl, setVoicePreviewUrl] = useState<string | null>(null);
@@ -2042,7 +2466,30 @@ function BoardCreateDialog({
               <span>智能有声书</span>
               <small>输入小说原文和人物信息，AI自动创建角色音色并生成有声书</small>
             </button>
+            <button type="button" onClick={() => onSwitchMode("novel")}>
+              <BookPlus size={18} />
+              <span>小说创作</span>
+              <small>从灵感构思到有声书的一站式创作流程</small>
+            </button>
+            <button type="button" onClick={() => onSwitchMode("import-novel")}>
+              <Archive size={18} />
+              <span>导入小说</span>
+              <small>导入已有纯文本小说，自动分段后生成有声书</small>
+            </button>
           </div>
+        ) : mode === "novel" ? (
+          <NovelCreateForm
+            onCreate={onCreateNovel}
+            onCancel={() => onSwitchMode("choice")}
+          />
+        ) : mode === "import-novel" ? (
+          <ImportNovelForm
+            onCancel={() => onSwitchMode("choice")}
+            onImported={(id) => {
+              onClose();
+              void loadWorkspaceList(id);
+            }}
+          />
         ) : mode === "smart" ? (
           <div className="smart-board-form">
             <label className="file-picker nodrag">
@@ -2146,6 +2593,283 @@ function BoardCreateDialog({
   );
 }
 
+// ====== 小说创建表单 ======
+
+function NovelCreateForm({
+  onCreate,
+  onCancel
+}: {
+  onCreate: (data: { title: string }) => Promise<void>;
+  onCancel: () => void;
+}) {
+  const [title, setTitle] = useState("");
+  const [isCreating, setIsCreating] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!title.trim()) {
+      setError("请输入小说标题");
+      return;
+    }
+    setIsCreating(true);
+    setError(null);
+    try {
+      await onCreate({ title: title.trim() });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "创建失败");
+    } finally {
+      setIsCreating(false);
+    }
+  }
+
+  return (
+    <form className="novel-create-form" onSubmit={(e) => void handleSubmit(e)} style={{ padding: 20 }}>
+      <div style={{ marginBottom: 16 }}>
+        <label style={{ display: "block", marginBottom: 6, color: "#ece6d2", fontSize: 13 }}>
+          小说标题
+        </label>
+        <input
+          type="text"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          placeholder="输入小说标题..."
+          disabled={isCreating}
+          style={{
+            width: "100%",
+            padding: "10px 12px",
+            background: "rgba(9, 9, 8, 0.76)",
+            border: "1px solid rgba(197, 164, 93, 0.28)",
+            borderRadius: 6,
+            color: "#ece6d2",
+            fontSize: 14,
+            outline: "none"
+          }}
+          autoFocus
+        />
+      </div>
+      {error && (
+        <div style={{ marginBottom: 12, padding: "8px 12px", background: "rgba(220, 50, 50, 0.15)", border: "1px solid rgba(220, 50, 50, 0.3)", borderRadius: 6, color: "#ff6b6b", fontSize: 13 }}>
+          {error}
+        </div>
+      )}
+      <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}>
+        <button
+          type="button"
+          onClick={onCancel}
+          disabled={isCreating}
+          style={{
+            padding: "8px 16px",
+            background: "transparent",
+            border: "1px solid rgba(197, 164, 93, 0.28)",
+            borderRadius: 6,
+            color: "#ece6d2",
+            cursor: "pointer",
+            fontSize: 13
+          }}
+        >
+          取消
+        </button>
+        <button
+          type="submit"
+          disabled={isCreating || !title.trim()}
+          className="run-button"
+          style={{ padding: "8px 20px", fontSize: 13 }}
+        >
+          {isCreating ? (
+            <>
+              <Loader2 size={14} className="spin" style={{ marginRight: 6 }} />
+              创建中...
+            </>
+          ) : (
+            "创建小说"
+          )}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+// ====== 导入小说表单 ======
+
+function ImportNovelForm({
+  onCancel,
+  onImported
+}: {
+  onCancel: () => void;
+  onImported: (workspaceId: string) => void;
+}) {
+  const [file, setFile] = useState<File | null>(null);
+  const [title, setTitle] = useState("");
+  const [isImporting, setIsImporting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [preview, setPreview] = useState<string>("");
+
+  function handleFileChange(e: ChangeEvent<HTMLInputElement>) {
+    const selected = e.target.files?.[0];
+    if (!selected) return;
+    setFile(selected);
+    if (!title) {
+      setTitle(selected.name.replace(/\.txt$/i, ""));
+    }
+    // 预览前500字
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = typeof reader.result === "string" ? reader.result : "";
+      setPreview(text.substring(0, 500) + (text.length > 500 ? "..." : ""));
+    };
+    reader.readAsText(selected, "utf-8");
+  }
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!file) {
+      setError("请选择小说文件");
+      return;
+    }
+    setIsImporting(true);
+    setError(null);
+    try {
+      const text = await file.text();
+      if (!text.trim()) {
+        throw new Error("文件内容为空");
+      }
+
+      // 调用导入 API
+      const response = await fetch("/api/novel/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: title || file.name.replace(/\.txt$/i, ""),
+          content: text
+        })
+      });
+      if (!response.ok) {
+        const errBody = await response.json().catch(() => ({ error: "导入失败" })) as { error?: string };
+        throw new Error(errBody.error || `HTTP ${response.status}`);
+      }
+      // 成功后刷新工作区列表
+      const result = await response.json() as { id: string };
+      onImported(result.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "导入失败");
+    } finally {
+      setIsImporting(false);
+    }
+  }
+
+  return (
+    <form className="novel-create-form" onSubmit={(e) => void handleSubmit(e)} style={{ padding: 20 }}>
+      <div style={{ marginBottom: 16 }}>
+        <label style={{ display: "block", marginBottom: 6, color: "#ece6d2", fontSize: 13 }}>
+          小说标题
+        </label>
+        <input
+          type="text"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          placeholder="输入小说标题（或从文件名自动提取）"
+          disabled={isImporting}
+          style={{
+            width: "100%",
+            padding: "10px 12px",
+            background: "rgba(9, 9, 8, 0.76)",
+            border: "1px solid rgba(197, 164, 93, 0.28)",
+            borderRadius: 6,
+            color: "#ece6d2",
+            fontSize: 14,
+            outline: "none"
+          }}
+        />
+      </div>
+      <div style={{ marginBottom: 16 }}>
+        <label style={{
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          justifyContent: "center",
+          padding: 24,
+          border: "2px dashed rgba(197, 164, 93, 0.3)",
+          borderRadius: 8,
+          cursor: "pointer",
+          transition: "border-color 0.15s"
+        }}>
+          <Archive size={24} style={{ color: "#c5a45d", marginBottom: 8 }} />
+          <span style={{ color: "#ece6d2", fontSize: 13, marginBottom: 4 }}>
+            {file ? file.name : "点击选择 .txt 文件"}
+          </span>
+          <span style={{ color: "#7a7360", fontSize: 11 }}>
+            {file ? `${(file.size / 1024).toFixed(1)} KB` : "支持 UTF-8 编码的纯文本文件"}
+          </span>
+          <input
+            type="file"
+            accept=".txt,text/plain"
+            onChange={handleFileChange}
+            style={{ display: "none" }}
+          />
+        </label>
+      </div>
+      {preview && (
+        <div style={{
+          marginBottom: 16,
+          padding: 12,
+          background: "rgba(9, 9, 8, 0.5)",
+          border: "1px solid rgba(197, 164, 93, 0.12)",
+          borderRadius: 6,
+          maxHeight: 120,
+          overflow: "auto"
+        }}>
+          <div style={{ fontSize: 11, color: "#7a7360", marginBottom: 6 }}>内容预览：</div>
+          <div style={{ fontSize: 12, color: "#a09880", whiteSpace: "pre-wrap", lineHeight: 1.6 }}>
+            {preview}
+          </div>
+        </div>
+      )}
+      <div style={{ marginBottom: 12, padding: "8px 12px", background: "rgba(197, 164, 93, 0.08)", border: "1px solid rgba(197, 164, 93, 0.15)", borderRadius: 6, fontSize: 12, color: "#a09880", lineHeight: 1.5 }}>
+        💡 导入后系统会自动按空行分段。您可以在写作编辑器中为文本添加说话人标注，然后一键生成有声书。
+      </div>
+      {error && (
+        <div style={{ marginBottom: 12, padding: "8px 12px", background: "rgba(220, 50, 50, 0.15)", border: "1px solid rgba(220, 50, 50, 0.3)", borderRadius: 6, color: "#ff6b6b", fontSize: 13 }}>
+          {error}
+        </div>
+      )}
+      <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}>
+        <button
+          type="button"
+          onClick={onCancel}
+          disabled={isImporting}
+          style={{
+            padding: "8px 16px",
+            background: "transparent",
+            border: "1px solid rgba(197, 164, 93, 0.28)",
+            borderRadius: 6,
+            color: "#ece6d2",
+            cursor: "pointer",
+            fontSize: 13
+          }}
+        >
+          取消
+        </button>
+        <button
+          type="submit"
+          disabled={isImporting || !file}
+          className="run-button"
+          style={{ padding: "8px 20px", fontSize: 13 }}
+        >
+          {isImporting ? (
+            <>
+              <Loader2 size={14} className="spin" style={{ marginRight: 6 }} />
+              导入中...
+            </>
+          ) : (
+            "导入小说"
+          )}
+        </button>
+      </div>
+    </form>
+  );
+}
+
 // ====== 有声书控制台组件 ======
 
 function AudiobookConsole({
@@ -2155,6 +2879,8 @@ function AudiobookConsole({
   onPatch,
   onAddChapter,
   onActivateChapter,
+  onEditChapter,
+  onDeleteChapter,
   onCreateCharacter,
   onEditCharacter,
   onDeleteCharacter,
@@ -2165,7 +2891,8 @@ function AudiobookConsole({
   onUpdateSegment,
   onSaveWorkspace,
   onGenerate,
-  onRetryProduct
+  onRetryProduct,
+  onLoadProductAudio
 }: {
   workspace: AudiobookWorkspacePayload;
   apiKey: string;
@@ -2173,6 +2900,8 @@ function AudiobookConsole({
   onPatch: (patch: Partial<AudiobookWorkspacePayload>) => void;
   onAddChapter: (data: { title: string; novelText: string; characterHints: string }) => Promise<void>;
   onActivateChapter: (chapterId: string) => void;
+  onEditChapter: (chapterId: string, data: { title: string; novelText: string; characterHints: string }) => Promise<void>;
+  onDeleteChapter: (chapterId: string) => Promise<void>;
   onCreateCharacter: (formData: FormData) => Promise<void>;
   onEditCharacter: (charId: string, formData: FormData) => Promise<void>;
   onDeleteCharacter: (charId: string) => Promise<void>;
@@ -2184,6 +2913,7 @@ function AudiobookConsole({
   onSaveWorkspace: () => Promise<void>;
   onGenerate: () => Promise<void>;
   onRetryProduct: (productId: string) => Promise<void>;
+  onLoadProductAudio: (workspaceId: string, productId: string) => Promise<string | null>;
 }) {
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [analyzeProgress, setAnalyzeProgress] = useState(0);
@@ -2199,6 +2929,12 @@ function AudiobookConsole({
   const [chapterText, setChapterText] = useState("");
   const [chapterHints, setChapterHints] = useState("");
   const [isAddingChapter, setIsAddingChapter] = useState(false);
+  const [editingChapterId, setEditingChapterId] = useState<string | null>(null);
+  const [editChapterTitle, setEditChapterTitle] = useState("");
+  const [editChapterText, setEditChapterText] = useState("");
+  const [editChapterHints, setEditChapterHints] = useState("");
+  const [isSavingChapter, setIsSavingChapter] = useState(false);
+  const [chaptersCollapsed, setChaptersCollapsed] = useState(true);
   const [characterName, setCharacterName] = useState("");
   const [characterRoleType, setCharacterRoleType] = useState<AudiobookCharacter["roleType"]>("supporting");
   const [characterVoiceMode, setCharacterVoiceMode] = useState<AudiobookCharacter["voiceMode"]>("designed");
@@ -2223,7 +2959,7 @@ function AudiobookConsole({
   const hasAnnotations = workspace.segments.some((s) => s.characterId || s.characterName);
   const hasUsedAutoAnnotation = workspace.segments.some((s) => s.isAutoAnnotated);
   const showProductSection = isGenerating || workspace.phase === "generation" || workspace.products.length > 0;
-  const allProductsReady = workspace.products.length > 0 && workspace.products.every((product) => product.status === "ready" && product.audioDataUrl);
+  const allProductsReady = workspace.products.length > 0 && workspace.products.every((product) => product.status === "ready");
   const activeChapter = workspace.chapters.find((chapter) => chapter.id === workspace.activeChapterId) ?? workspace.chapters[0];
   const narrator = workspace.characters.find((character) => character.roleType === "narrator");
 
@@ -2354,7 +3090,12 @@ function AudiobookConsole({
   }
 
   async function handleRetryProduct(productId: string) {
-    await onRetryProduct(productId);
+    try {
+      await onRetryProduct(productId);
+    } catch (error) {
+      console.error("[audiobook:retry] failed", error);
+      alert(error instanceof Error ? error.message : "重试生成失败");
+    }
   }
 
   async function handleAddChapter() {
@@ -2373,6 +3114,44 @@ function AudiobookConsole({
       setChapterHints("");
     } finally {
       setIsAddingChapter(false);
+    }
+  }
+
+  function startEditChapter(chapter: AudiobookChapter) {
+    setEditingChapterId(chapter.id);
+    setEditChapterTitle(chapter.title);
+    setEditChapterText(chapter.novelText);
+    setEditChapterHints(chapter.characterHints);
+  }
+
+  async function handleSaveChapter() {
+    if (!editingChapterId || isSavingChapter) return;
+    setIsSavingChapter(true);
+    try {
+      await onEditChapter(editingChapterId, {
+        title: editChapterTitle.trim() || "未命名章节",
+        novelText: editChapterText,
+        characterHints: editChapterHints
+      });
+      setEditingChapterId(null);
+    } finally {
+      setIsSavingChapter(false);
+    }
+  }
+
+  async function handleDeleteChapter(chapterId: string, chapterTitle: string) {
+    if (workspace.chapters.length <= 1) {
+      alert("至少需要保留一个章节。");
+      return;
+    }
+    if (!confirm(`确定要删除章节"${chapterTitle || "未命名"}"吗？删除后不可恢复。`)) return;
+    try {
+      await onDeleteChapter(chapterId);
+      if (editingChapterId === chapterId) {
+        setEditingChapterId(null);
+      }
+    } catch (error) {
+      console.error("删除章节失败", error);
     }
   }
 
@@ -2459,21 +3238,117 @@ function AudiobookConsole({
 
     const zip = new JSZip();
     const usedNames = new Map<string, number>();
-    workspace.products.forEach((product, index) => {
-      if (!product.audioDataUrl) {
-        return;
+
+    // 按需加载所有产品的音频数据
+    for (let index = 0; index < workspace.products.length; index++) {
+      const product = workspace.products[index];
+      if (product.status !== "ready") {
+        continue;
       }
+
+      let audioDataUrl = product.audioDataUrl;
+      if (!audioDataUrl) {
+        // 按需加载音频数据
+        const loaded = await onLoadProductAudio(workspace.id, product.id);
+        if (!loaded) {
+          continue;
+        }
+        audioDataUrl = loaded;
+      }
+
       const indexLabel = String(index + 1).padStart(2, "0");
       const characterName = sanitizeFileName(product.characterName || "旁白").replace(/\.[a-z0-9]{1,8}$/i, "");
       const fileName = getUniqueFileName(`segment-${indexLabel}-${characterName}.wav`, usedNames);
-      zip.file(fileName, dataUrlToUint8Array(product.audioDataUrl));
-    });
+      zip.file(fileName, dataUrlToUint8Array(audioDataUrl));
+    }
 
     const blob = await zip.generateAsync({ type: "blob" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
     link.download = `${sanitizeFileName(workspace.name)}-${formatDateForFile(new Date())}.zip`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  /** 合并当前章节所有产品为一个 WAV 并下载 */
+  async function mergeAndDownloadCurrentChapter() {
+    const dataUrls: string[] = [];
+
+    // 按需加载所有产品的音频数据
+    for (const product of workspace.products) {
+      if (product.status !== "ready") {
+        continue;
+      }
+
+      let audioDataUrl = product.audioDataUrl;
+      if (!audioDataUrl) {
+        // 按需加载音频数据
+        const loaded = await onLoadProductAudio(workspace.id, product.id);
+        if (!loaded) {
+          continue;
+        }
+        audioDataUrl = loaded;
+      }
+
+      dataUrls.push(audioDataUrl);
+    }
+
+    if (dataUrls.length === 0) return;
+
+    const merged = mergeWavDataUrls(dataUrls);
+    if (!merged) return;
+
+    const blob = new Blob([merged as unknown as BlobPart], { type: "audio/wav" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${sanitizeFileName(workspace.name)}-${sanitizeFileName(activeChapter?.title || "章节")}.wav`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  /** 合并所有章节，每章一个 WAV，打包为 ZIP 下载 */
+  async function mergeAndDownloadAllChapters() {
+    const zip = new JSZip();
+    let hasAny = false;
+
+    for (let i = 0; i < workspace.chapters.length; i++) {
+      const chapter = workspace.chapters[i];
+      const chapterProducts = chapter.products.filter((p) => p.status === "ready");
+      if (chapterProducts.length === 0) continue;
+
+      // 按需加载所有产品的音频数据
+      const dataUrls: string[] = [];
+      for (const product of chapterProducts) {
+        let audioDataUrl = product.audioDataUrl;
+        if (!audioDataUrl) {
+          // 按需加载音频数据
+          const loaded = await onLoadProductAudio(workspace.id, product.id);
+          if (!loaded) {
+            continue;
+          }
+          audioDataUrl = loaded;
+        }
+        dataUrls.push(audioDataUrl);
+      }
+
+      const merged = mergeWavDataUrls(dataUrls);
+      if (!merged) continue;
+
+      const indexLabel = String(i + 1).padStart(2, "0");
+      const chapterName = sanitizeFileName(chapter.title || `章节${i + 1}`);
+      zip.file(`第${indexLabel}章-${chapterName}.wav`, merged);
+      hasAny = true;
+    }
+
+    if (!hasAny) return;
+
+    const blob = await zip.generateAsync({ type: "blob" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${sanitizeFileName(workspace.name)}-合并音频.zip`;
     link.click();
     URL.revokeObjectURL(url);
   }
@@ -2516,21 +3391,94 @@ function AudiobookConsole({
         <div className="audiobook-section">
           <div className="section-header">
             <h3>章节项目</h3>
-            <span className="section-hint inline">当前：{activeChapter?.title || "未命名章节"}</span>
-          </div>
-          <div className="chapter-tabs">
-            {workspace.chapters.map((chapter, index) => (
+            <span className="section-hint inline">当前：第{workspace.chapters.findIndex((c) => c.id === workspace.activeChapterId) + 1}章 {activeChapter?.title || "未命名章节"}</span>
+            {workspace.chapters.length > 3 && (
               <button
-                key={chapter.id}
                 type="button"
-                className={chapter.id === workspace.activeChapterId ? "chapter-tab active" : "chapter-tab"}
-                onClick={() => onActivateChapter(chapter.id)}
+                className="icon-button"
+                onClick={() => setChaptersCollapsed((v) => !v)}
+                title={chaptersCollapsed ? "展开章节列表" : "折叠章节列表"}
+                style={{ marginLeft: "auto" }}
               >
-                <BookOpen size={13} />
-                {chapter.title || `章节 ${index + 1}`}
+                {chaptersCollapsed ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
               </button>
+            )}
+          </div>
+          <div className={`chapter-tabs${chaptersCollapsed ? " collapsed" : ""}`}>
+            {workspace.chapters.map((chapter, index) => (
+              <div
+                key={chapter.id}
+                className={chapter.id === workspace.activeChapterId ? "chapter-tab-wrapper active" : "chapter-tab-wrapper"}
+              >
+                <button
+                  type="button"
+                  className={chapter.id === workspace.activeChapterId ? "chapter-tab active" : "chapter-tab"}
+                  onClick={() => onActivateChapter(chapter.id)}
+                >
+                  <BookOpen size={13} />
+                  <span style={{ opacity: 0.6 }}>第{index + 1}章</span> {chapter.title || "未命名章节"}
+                </button>
+                <span className="chapter-tab-actions">
+                  <button
+                    type="button"
+                    className="chapter-tab-action"
+                    title="编辑章节"
+                    onClick={(e) => { e.stopPropagation(); startEditChapter(chapter); }}
+                  >
+                    <Pencil size={11} />
+                    <span className="chapter-tab-action-label">编</span>
+                  </button>
+                  {workspace.chapters.length > 1 && (
+                    <button
+                      type="button"
+                      className="chapter-tab-action delete"
+                      title="删除章节"
+                      onClick={(e) => { e.stopPropagation(); void handleDeleteChapter(chapter.id, chapter.title); }}
+                    >
+                      <Trash2 size={11} />
+                      <span className="chapter-tab-action-label">删</span>
+                    </button>
+                  )}
+                </span>
+              </div>
             ))}
           </div>
+          {editingChapterId && (
+            <div className="chapter-edit-panel">
+              <div className="section-header">
+                <h3>编辑章节</h3>
+                <button type="button" className="icon-button" onClick={() => setEditingChapterId(null)}>
+                  <X size={14} />
+                </button>
+              </div>
+              <input
+                value={editChapterTitle}
+                onChange={(event) => setEditChapterTitle(event.target.value)}
+                placeholder="章节标题"
+              />
+              <textarea
+                value={editChapterText}
+                onChange={(event) => setEditChapterText(event.target.value)}
+                placeholder="小说原文"
+                rows={6}
+              />
+              <textarea
+                value={editChapterHints}
+                onChange={(event) => setEditChapterHints(event.target.value)}
+                placeholder="可选：角色提示"
+                rows={2}
+              />
+              <div className="chapter-edit-actions">
+                <button className="run-button" type="button" onClick={() => void handleSaveChapter()} disabled={isSavingChapter || !editChapterText.trim()}>
+                  {isSavingChapter ? <Loader2 className="spin" size={14} /> : <Save size={14} />}
+                  {isSavingChapter ? "保存中..." : "保存并重新切分"}
+                </button>
+                <button className="run-button secondary" type="button" onClick={() => setEditingChapterId(null)}>
+                  取消
+                </button>
+              </div>
+            </div>
+          )}
           <div className="chapter-create-panel">
             <input
               value={chapterTitle}
@@ -2659,16 +3607,16 @@ function AudiobookConsole({
                     <div className="character-info">
                       <div className="character-info-header">
                         <strong>{char.name}</strong>
-                        {!char.isSystem && (
-                          <div className="character-actions">
-                            <button className="icon-button" type="button" onClick={() => startEditCharacter(char)} title="编辑角色">
-                              <Pencil size={13} />
-                            </button>
+                        <div className="character-actions">
+                          <button className="icon-button" type="button" onClick={() => startEditCharacter(char)} title="编辑角色">
+                            <Pencil size={13} />
+                          </button>
+                          {!char.isSystem && (
                             <button className="icon-button danger" type="button" onClick={() => void handleDeleteCharacter(char.id, char.name)} title="删除角色">
                               <Trash2 size={13} />
                             </button>
-                          </div>
-                        )}
+                          )}
+                        </div>
                       </div>
                       {char.gender && <span className="char-tag">{char.gender}</span>}
                       {char.age && <span className="char-tag">{char.age}</span>}
@@ -2721,22 +3669,24 @@ function AudiobookConsole({
         </div>
 
         {/* 标注区域 */}
-        {workspace.phase !== "character-creation" && (
+        {workspace.segments.length > 0 && (
           <div className="audiobook-section">
             <div className="section-header">
               <h3>文本标注</h3>
-              <div className="annotation-controls">
-                <button
-                  className="run-button"
-                  type="button"
-                  onClick={() => void handleAutoAnnotate()}
-                  disabled={isAnnotating || hasUsedAutoAnnotation}
-                  title={hasUsedAutoAnnotation ? "AI auto annotation can only be used once. Please edit manually." : undefined}
-                >
-                  {isAnnotating ? <Loader2 className="spin" size={14} /> : <Wand2 size={14} />}
-                  {isAnnotating ? "标注中..." : "AI 自动标注"}
-                </button>
-              </div>
+              {workspace.phase !== "character-creation" && (
+                <div className="annotation-controls">
+                  <button
+                    className="run-button"
+                    type="button"
+                    onClick={() => void handleAutoAnnotate()}
+                    disabled={isAnnotating || hasUsedAutoAnnotation}
+                    title={hasUsedAutoAnnotation ? "AI auto annotation can only be used once. Please edit manually." : undefined}
+                  >
+                    {isAnnotating ? <Loader2 className="spin" size={14} /> : <Wand2 size={14} />}
+                    {isAnnotating ? "标注中..." : "AI 自动标注"}
+                  </button>
+                </div>
+              )}
             </div>
 
             {isAnnotating && (
@@ -2750,15 +3700,24 @@ function AudiobookConsole({
 
             <div className="segment-list">
               {workspace.segments.map((seg, index) => (
-                <div key={seg.id} className="segment-block" onDoubleClick={() => startEditSegment(seg.id)}>
+                <div
+                  key={seg.id}
+                  className={seg.isSoundEffect ? "segment-block sound-effect" : "segment-block"}
+                  onDoubleClick={seg.isSoundEffect ? undefined : () => startEditSegment(seg.id)}
+                >
                   <div className="segment-header">
                     <span className="seg-index">#{index + 1}</span>
-                    {seg.characterName && (
+                    {seg.isSoundEffect ? (
+                      <span className="annotation-badge sound-effect-badge">
+                        <AudioLines size={11} />
+                        音效
+                      </span>
+                    ) : seg.characterName ? (
                       <span className="annotation-badge">
                         {seg.characterName}
                         {seg.emotion && ` · ${seg.emotion}`}
                       </span>
-                    )}
+                    ) : null}
                   </div>
                   <p className="segment-text">{seg.text}</p>
                   {editingSegId === seg.id && (
@@ -2782,13 +3741,11 @@ function AudiobookConsole({
               ))}
             </div>
 
-            {workspace.phase === "annotation" && hasAnnotations && !isGenerating && (
-              <>
-                <button className="run-button phase-advance" type="button" onClick={() => void handleGenerate()} disabled={isGenerating}>
-                  {isGenerating ? <Loader2 className="spin" size={14} /> : <Sparkles size={14} />}
-                  {isGenerating ? "生成中..." : "一键生成"}
-                </button>
-              </>
+            {hasAnnotations && !isGenerating && (
+              <button className="run-button phase-advance" type="button" onClick={() => void handleGenerate()} disabled={isGenerating}>
+                {isGenerating ? <Loader2 className="spin" size={14} /> : <Sparkles size={14} />}
+                {isGenerating ? "生成中..." : "一键生成"}
+              </button>
             )}
           </div>
         )}
@@ -2800,9 +3757,21 @@ function AudiobookConsole({
               <h3>产物列表</h3>
               <div className="product-toolbar">
                 {allProductsReady && (
-                  <button className="run-button" type="button" onClick={() => void downloadAudiobookProductsZip()}>
-                    <Download size={14} />
-                    批量下载 ZIP
+                  <>
+                    <button className="run-button" type="button" onClick={() => void downloadAudiobookProductsZip()}>
+                      <Download size={14} />
+                      批量下载 ZIP
+                    </button>
+                    <button className="run-button" type="button" onClick={() => void mergeAndDownloadCurrentChapter()} title="将当前章节所有音频合并为一个 WAV 文件">
+                      <AudioLines size={14} />
+                      合并导出
+                    </button>
+                  </>
+                )}
+                {workspace.chapters.some((ch) => ch.products.some((p) => p.status === "ready")) && (
+                  <button className="run-button secondary" type="button" onClick={() => void mergeAndDownloadAllChapters()} title="合并所有章节的音频，每章一个 WAV，打包为 ZIP">
+                    <Archive size={14} />
+                    全章合并
                   </button>
                 )}
                 <button
@@ -2824,17 +3793,19 @@ function AudiobookConsole({
                     <span className="product-char">{prod.characterName}</span>
                     <span className="product-text">{prod.text.slice(0, 50)}{prod.text.length > 50 ? "..." : ""}</span>
                   </div>
-                  {prod.status === "ready" && prod.audioDataUrl ? (
+                  {prod.status === "ready" && (prod.audioDataUrl || true) ? (
                     <div className="product-actions">
-                      <StudioAudioPlayer src={prod.audioDataUrl} />
-                      <a
-                        className="icon-button product-download-button"
-                        href={prod.audioDataUrl}
-                        download={`segment-${index + 1}.wav`}
-                        title="下载"
-                      >
-                        <Download size={14} />
-                      </a>
+                      <LazyAudioPlayer workspaceId={workspace.id} productId={prod.id} initialAudioUrl={prod.audioDataUrl} />
+                      {prod.audioDataUrl && (
+                        <a
+                          className="icon-button product-download-button"
+                          href={prod.audioDataUrl}
+                          download={`segment-${index + 1}.wav`}
+                          title="下载"
+                        >
+                          <Download size={14} />
+                        </a>
+                      )}
                       <button className="icon-button" type="button" onClick={() => void handleRetryProduct(prod.id)} title="重新生成">
                         <RefreshCw size={14} />
                       </button>
@@ -3446,6 +4417,53 @@ function StudioAudioPlayer({ src }: { src: string }) {
   );
 }
 
+// 按需加载音频的播放器组件
+function LazyAudioPlayer({ workspaceId, productId, initialAudioUrl }: { workspaceId: string; productId: string; initialAudioUrl: string | null }) {
+  const [audioUrl, setAudioUrl] = useState<string | null>(initialAudioUrl);
+  const [isLoading, setIsLoading] = useState(false);
+
+  // 当 initialAudioUrl、productId 或 workspaceId 变化时，更新 audioUrl
+  useEffect(() => {
+    setAudioUrl(initialAudioUrl);
+  }, [initialAudioUrl, productId, workspaceId]);
+
+  // 检查是否是有效的 data URL（不是 file:// 引用）
+  const isDataUrl = audioUrl && audioUrl.startsWith("data:");
+
+  // 如果已经有有效的音频数据，直接使用 StudioAudioPlayer
+  if (isDataUrl) {
+    return <StudioAudioPlayer src={audioUrl} />;
+  }
+
+  // 如果没有音频数据或只是文件引用，显示加载按钮
+  async function handleLoadAudio() {
+    setIsLoading(true);
+    try {
+      const response = await fetch(`/api/audiobook/${workspaceId}/products/${productId}/audio`);
+      if (response.ok) {
+        const result = (await response.json()) as { audioDataUrl: string };
+        setAudioUrl(result.audioDataUrl);
+      }
+    } catch {
+      // 加载失败
+    } finally {
+      setIsLoading(false);
+    }
+  }
+
+  return (
+    <button
+      className="player-button"
+      type="button"
+      onClick={() => void handleLoadAudio()}
+      disabled={isLoading}
+      title="加载音频"
+    >
+      {isLoading ? <Loader2 className="spin" size={15} /> : <Play size={15} />}
+    </button>
+  );
+}
+
 function resolveCloneInputs(cloneNode: StudioNode, nodes: StudioNode[], edges: StudioEdge[]) {
   const incoming = edges.filter((edge) => edge.target === cloneNode.id);
   const getSource = (targetHandle: string) => {
@@ -3542,6 +4560,92 @@ function dataUrlToUint8Array(dataUrl: string): Uint8Array {
     bytes[index] = binary.charCodeAt(index);
   }
   return bytes;
+}
+
+/** 将多个 WAV data URL 合并为一个连续的 WAV 文件（客户端拼接 PCM 数据） */
+function mergeWavDataUrls(dataUrls: string[]): Uint8Array | null {
+  if (dataUrls.length === 0) return null;
+  if (dataUrls.length === 1) return dataUrlToUint8Array(dataUrls[0]);
+
+  const wavs = dataUrls.map((url) => dataUrlToUint8Array(url));
+
+  // 解析第一个 WAV 的 header 获取格式信息
+  const header = wavs[0];
+  if (header.length < 44) return null;
+
+  const view = new DataView(header.buffer, header.byteOffset, header.byteLength);
+  const numChannels = view.getUint16(22, true);
+  const sampleRate = view.getUint32(24, true);
+  const bitsPerSample = view.getUint16(34, true);
+
+  // 提取所有 PCM 数据
+  const pcmChunks: Uint8Array[] = [];
+  let totalPcmLength = 0;
+
+  for (const wav of wavs) {
+    // 找到 data chunk
+    let dataOffset = 12; // skip RIFF header
+    let dataSize = 0;
+    let found = false;
+    const wv = new DataView(wav.buffer, wav.byteOffset, wav.byteLength);
+
+    while (dataOffset + 8 <= wav.length) {
+      const chunkId = String.fromCharCode(wav[dataOffset], wav[dataOffset + 1], wav[dataOffset + 2], wav[dataOffset + 3]);
+      const chunkSize = wv.getUint32(dataOffset + 4, true);
+      if (chunkId === "data") {
+        dataSize = chunkSize;
+        found = true;
+        break;
+      }
+      dataOffset += 8 + chunkSize;
+      // 对齐到偶数边界
+      if (chunkSize % 2 !== 0) dataOffset += 1;
+    }
+
+    if (!found || dataOffset + 8 + dataSize > wav.length) {
+      // fallback: 尝试从 offset 44 开始
+      dataSize = wav.length - 44;
+      dataOffset = 44;
+    }
+
+    const pcm = wav.slice(dataOffset + 8, dataOffset + 8 + dataSize);
+    pcmChunks.push(pcm);
+    totalPcmLength += pcm.length;
+  }
+
+  // 构建新的 WAV
+  const bytesPerSample = bitsPerSample / 8;
+  const headerSize = 44;
+  const result = new Uint8Array(headerSize + totalPcmLength);
+  const rv = new DataView(result.buffer);
+
+  // RIFF header
+  result.set([0x52, 0x49, 0x46, 0x46]); // "RIFF"
+  rv.setUint32(4, 36 + totalPcmLength, true);
+  result.set([0x57, 0x41, 0x56, 0x45], 8); // "WAVE"
+
+  // fmt chunk
+  result.set([0x66, 0x6d, 0x74, 0x20], 12); // "fmt "
+  rv.setUint32(16, 16, true); // chunk size
+  rv.setUint16(20, 1, true); // PCM format
+  rv.setUint16(22, numChannels, true);
+  rv.setUint32(24, sampleRate, true);
+  rv.setUint32(28, sampleRate * numChannels * bytesPerSample, true); // byte rate
+  rv.setUint16(32, numChannels * bytesPerSample, true); // block align
+  rv.setUint16(34, bitsPerSample, true);
+
+  // data chunk
+  result.set([0x64, 0x61, 0x74, 0x61], 36); // "data"
+  rv.setUint32(40, totalPcmLength, true);
+
+  // 拼接 PCM 数据
+  let offset = headerSize;
+  for (const pcm of pcmChunks) {
+    result.set(pcm, offset);
+    offset += pcm.length;
+  }
+
+  return result;
 }
 
 function getSupportedRecordingMimeType(): string {

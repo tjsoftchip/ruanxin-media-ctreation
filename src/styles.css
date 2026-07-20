@@ -1051,6 +1051,17 @@ a.stash-round-action:hover {
   }
 }
 
+@keyframes streamPulse {
+  0%, 100% {
+    border-color: rgba(197, 164, 93, 0.35);
+    box-shadow: 0 0 0 0 rgba(197, 164, 93, 0);
+  }
+  50% {
+    border-color: rgba(197, 164, 93, 0.6);
+    box-shadow: 0 0 8px 0 rgba(197, 164, 93, 0.15);
+  }
+}
+
 .status-pill {
   display: flex;
   align-items: center;
@@ -1412,6 +1423,24 @@ a.stash-round-action:hover {
   flex-wrap: wrap;
 }
 
+.chapter-tabs.collapsed {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  max-height: 48px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(197, 164, 93, 0.3) transparent;
+}
+
+.chapter-tabs.collapsed::-webkit-scrollbar {
+  height: 4px;
+}
+
+.chapter-tabs.collapsed::-webkit-scrollbar-thumb {
+  background: rgba(197, 164, 93, 0.3);
+  border-radius: 2px;
+}
+
 .chapter-tab {
   display: inline-flex;
   align-items: center;
@@ -1428,6 +1457,123 @@ a.stash-round-action:hover {
 .chapter-tab.active {
   border-color: rgba(197, 164, 93, 0.58);
   background: rgba(197, 164, 93, 0.14);
+  color: #efe7cf;
+}
+
+.chapter-tab-wrapper {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.chapter-tab-wrapper .chapter-tab {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.chapter-tab-actions {
+  display: inline-flex;
+  align-items: center;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.chapter-tab-wrapper:hover .chapter-tab-actions {
+  opacity: 1;
+}
+
+.chapter-tab-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: auto;
+  min-width: 22px;
+  padding: 0 5px;
+  height: 28px;
+  border: 1px solid rgba(197, 164, 93, 0.2);
+  border-left: none;
+  border-radius: 0 6px 6px 0;
+  background: rgba(20, 19, 16, 0.56);
+  color: #a09880;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.chapter-tab-action:hover {
+  background: rgba(197, 164, 93, 0.18);
+  color: #efe7cf;
+}
+
+.chapter-tab-action.delete:hover {
+  background: rgba(224, 96, 80, 0.2);
+  color: #e07060;
+}
+
+.chapter-tab-action-label {
+  font-size: 11px;
+  line-height: 1;
+}
+
+.chapter-edit-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid rgba(197, 164, 93, 0.24);
+  border-radius: 8px;
+  background: rgba(20, 19, 16, 0.5);
+  margin-bottom: 8px;
+}
+
+.chapter-edit-panel .section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.chapter-edit-panel .section-header .icon-button {
+  width: 24px;
+  min-height: 24px;
+}
+
+.chapter-edit-panel textarea,
+.chapter-edit-panel input {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid rgba(197, 164, 93, 0.16);
+  border-radius: 6px;
+  background: rgba(10, 9, 7, 0.5);
+  color: #efe7cf;
+  font-size: 12px;
+  resize: vertical;
+}
+
+.chapter-edit-panel textarea:focus,
+.chapter-edit-panel input:focus {
+  outline: none;
+  border-color: rgba(197, 164, 93, 0.45);
+}
+
+.chapter-edit-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.chapter-edit-actions .run-button {
+  width: auto;
+  margin-top: 0;
+}
+
+.chapter-edit-actions .run-button.secondary {
+  background: rgba(197, 164, 93, 0.12);
+  color: #a09880;
+  font-weight: 600;
+}
+
+.chapter-edit-actions .run-button.secondary:hover {
+  background: rgba(197, 164, 93, 0.22);
   color: #efe7cf;
 }
 
@@ -1678,6 +1824,17 @@ a.stash-round-action:hover {
   margin-top: 0;
 }
 
+.product-toolbar .run-button.secondary {
+  background: rgba(197, 164, 93, 0.15);
+  color: #a09880;
+  font-weight: 600;
+}
+
+.product-toolbar .run-button.secondary:hover {
+  background: rgba(197, 164, 93, 0.28);
+  color: #efe7cf;
+}
+
 .segment-list {
   display: flex;
   flex-direction: column;
@@ -1695,6 +1852,25 @@ a.stash-round-action:hover {
 
 .segment-block:hover {
   border-color: rgba(197, 164, 93, 0.3);
+}
+
+.segment-block.sound-effect {
+  border-color: rgba(100, 160, 220, 0.2);
+  background: rgba(20, 30, 45, 0.4);
+  cursor: default;
+  opacity: 0.75;
+}
+
+.segment-block.sound-effect:hover {
+  border-color: rgba(100, 160, 220, 0.35);
+}
+
+.sound-effect-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: rgba(100, 160, 220, 0.18) !important;
+  color: #6aa0dc !important;
 }
 
 .segment-header {
@@ -1841,4 +2017,226 @@ a.stash-round-action:hover {
 .product-download-button:hover {
   border-color: rgba(255, 255, 255, 0.72);
   background: rgba(255, 255, 255, 0.14);
+}
+
+/* ====== 小说创作模块样式 ====== */
+
+.novel-console {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  background: #080807;
+  color: #ece6d2;
+}
+
+.novel-sidebar {
+  width: 200px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  background: rgba(13, 13, 11, 0.78);
+  border-right: 1px solid rgba(197, 164, 93, 0.12);
+  overflow-y: auto;
+}
+
+.novel-sidebar-title {
+  padding: 12px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #c5a45d;
+  border-bottom: 1px solid rgba(197, 164, 93, 0.12);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.novel-step-list {
+  flex: 1;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.novel-step-button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #a09880;
+  font-size: 13px;
+  cursor: pointer;
+  transition: all 0.15s;
+  text-align: left;
+  width: 100%;
+}
+
+.novel-step-button:hover {
+  background: rgba(197, 164, 93, 0.08);
+  color: #ece6d2;
+}
+
+.novel-step-button.active {
+  background: rgba(197, 164, 93, 0.15);
+  color: #c5a45d;
+}
+
+.novel-step-check {
+  color: #4ade80;
+  margin-left: auto;
+}
+
+.novel-export-section {
+  padding: 12px;
+  border-top: 1px solid rgba(197, 164, 93, 0.12);
+}
+
+.novel-export-stats {
+  font-size: 11px;
+  color: #7a7360;
+  margin-bottom: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.novel-export-btn {
+  width: 100%;
+  padding: 10px;
+  border: none;
+  border-radius: 6px;
+  background: linear-gradient(135deg, #c5a45d, #b8943f);
+  color: #080807;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: opacity 0.15s;
+}
+
+.novel-export-btn:hover {
+  opacity: 0.9;
+}
+
+.novel-export-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.novel-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.novel-titlebar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  background: rgba(13, 13, 11, 0.78);
+  border-bottom: 1px solid rgba(197, 164, 93, 0.12);
+}
+
+.novel-titlebar input {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: #ece6d2;
+  font-size: 15px;
+  font-weight: 600;
+  padding: 4px 8px;
+  outline: none;
+  min-width: 0;
+  flex: 1;
+}
+
+.novel-titlebar input:focus {
+  border-color: rgba(197, 164, 93, 0.3);
+  background: rgba(9, 9, 8, 0.5);
+}
+
+.novel-titlebar .step-indicator {
+  font-size: 12px;
+  color: #7a7360;
+  white-space: nowrap;
+}
+
+.novel-content {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0;
+}
+
+.novel-save-btn {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px;
+  border: 1px solid rgba(197, 164, 93, 0.28);
+  border-radius: 6px;
+  background: transparent;
+  color: #c5a45d;
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.novel-save-btn:hover {
+  background: rgba(197, 164, 93, 0.1);
+}
+
+.create-choice-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  padding: 16px;
+}
+
+.create-choice-grid button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 18px 12px;
+  border: 1px solid rgba(197, 164, 93, 0.2);
+  border-radius: 8px;
+  background: rgba(9, 9, 8, 0.5);
+  color: #ece6d2;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.create-choice-grid button:hover {
+  border-color: #c5a45d;
+  background: rgba(197, 164, 93, 0.08);
+}
+
+.create-choice-grid button span {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.create-choice-grid button small {
+  font-size: 11px;
+  color: #7a7360;
+  text-align: center;
+  line-height: 1.4;
+}
+
+.spin {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
 }
