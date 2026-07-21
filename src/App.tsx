@@ -56,6 +56,7 @@ import JSZip from "jszip";
 import NovelConsole from "./components/novel/NovelConsole";
 import { PromptManager } from "./components/PromptManager";
 import type { NovelProject, PromptTemplate } from "./types/novel";
+import type { AudiobookCharacter } from "../server/types";
 
 type StatusResponse = {
   ok: boolean;
@@ -96,29 +97,6 @@ type BoardWorkspacePayload = {
   nodes: StudioNode[];
   edges: StudioEdge[];
   stashItems: StashItem[];
-};
-
-type AudiobookCharacter = {
-  id: string;
-  name: string;
-  roleType: "narrator" | "protagonist" | "supporting" | "custom";
-  aliases: string[];
-  voiceSource: "analysis" | "manualDesign" | "manualClone";
-  voiceMode: "designed" | "cloned";
-  isSystem?: boolean;
-  isVoiceLocked?: boolean;
-  gender: string;
-  age: string;
-  voiceTraits: string;
-  personality: string;
-  voiceDescription: string;
-  voiceSampleText?: string;
-  voiceDataUrl: string | null;
-  voiceStatus: "pending" | "generating" | "ready" | "error";
-  voiceError?: string;
-  referenceAudioDataUrl?: string;
-  referenceAudioFileName?: string;
-  referenceAudioMimeType?: string;
 };
 
 type AudiobookSegment = {
