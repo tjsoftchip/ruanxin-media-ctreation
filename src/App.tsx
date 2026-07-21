@@ -788,6 +788,20 @@ function StudioApp() {
     await loadWorkspaceList(workspace.id);
   }
 
+  async function createVideobookWorkspace() {
+    const name = `新漫剧 ${new Date().toLocaleString("zh-CN", { hour12: false })}`;
+    const response = await fetch("/api/videobook", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name })
+    });
+    const workspace = (await response.json()) as VideobookWorkspacePayload & { error?: string };
+    if (!response.ok) {
+      throw new Error(workspace.error || "创建漫剧失败");
+    }
+    await loadWorkspaceList(workspace.id);
+  }
+
   function patchAudiobook(patch: Partial<AudiobookWorkspacePayload>) {
     setActiveWorkspace((workspace) => {
       if (!workspace || workspace.type !== "audiobook") return workspace;
@@ -2280,6 +2294,10 @@ function StudioApp() {
             await createNovelWorkspace(data);
             setBoardDialog(null);
           }}
+          onCreateVideobook={async () => {
+            await createVideobookWorkspace();
+            setBoardDialog(null);
+          }}
           onSwitchMode={setBoardDialog}
           loadWorkspaceList={loadWorkspaceList}
         />
@@ -2295,6 +2313,7 @@ function BoardCreateDialog({
   onCreateSmart,
   onCreateAudiobook,
   onCreateNovel,
+  onCreateVideobook,
   onSwitchMode,
   loadWorkspaceList
 }: {
@@ -2304,6 +2323,7 @@ function BoardCreateDialog({
   onCreateSmart: (formData: FormData) => Promise<void>;
   onCreateAudiobook: (data: { novelText: string; characterHints: string }) => Promise<void>;
   onCreateNovel: (data: { title: string }) => Promise<void>;
+  onCreateVideobook: () => Promise<void>;
   onSwitchMode: (mode: "choice" | "smart" | "audiobook" | "novel" | "import-novel") => void;
   loadWorkspaceList: (preferredId?: string) => Promise<void>;
 }) {
@@ -2583,6 +2603,11 @@ function BoardCreateDialog({
               <Archive size={18} />
               <span>导入小说</span>
               <small>导入已有纯文本小说，自动分段后生成有声书</small>
+            </button>
+            <button type="button" onClick={onCreateVideobook}>
+              <Video size={18} />
+              <span>漫剧创作</span>
+              <small>创建漫剧工作区，逐场景配图/视频并合成为视频或PDF</small>
             </button>
           </div>
         ) : mode === "novel" ? (
