@@ -6,7 +6,7 @@ import type {
   StoredBoardWorkspace, StoredAudiobookWorkspace, StoredNovelWorkspace,
   NovelCharacter, NovelSegment, NovelChapter, NarratorStyle,
   StoredWorkspace, WorkspaceStore, WorkspaceIndexItem, WorkspaceIndex, LlmSettings,
-  NovelProject,
+  NovelProject, VideobookScene, VideobookCharacter, StoredVideobookWorkspace,
 } from "../types.js";
 import { writeJsonFile, delay, createId, normalizeWorkspaceName } from "./fs.js";
 
@@ -269,6 +269,24 @@ export function normalizeStoredWorkspace(raw: Record<string, unknown>): StoredWo
       products: activeChapter.products,
       phase: activeChapter.phase,
       chapters
+    };
+  }
+
+  if (type === "videobook") {
+    const now = new Date().toISOString();
+    return {
+      id: String(raw.id || createId("videobook")),
+      type: "videobook",
+      name: String(raw.name || "未命名漫剧"),
+      sourceType: (raw.sourceType as StoredVideobookWorkspace["sourceType"]) || null,
+      sourceWorkspaceId: typeof raw.sourceWorkspaceId === "string" ? raw.sourceWorkspaceId : null,
+      scenes: Array.isArray(raw.scenes) ? raw.scenes as VideobookScene[] : [],
+      characters: Array.isArray(raw.characters) ? raw.characters as VideobookCharacter[] : [],
+      audioSource: (raw.audioSource as StoredVideobookWorkspace["audioSource"]) || "mimo-tts",
+      comfyuiUrl: typeof raw.comfyuiUrl === "string" ? raw.comfyuiUrl : "http://127.0.0.1:8188",
+      status: (raw.status as StoredVideobookWorkspace["status"]) || "scenes",
+      createdAt: String(raw.createdAt || now),
+      updatedAt: String(raw.updatedAt || now),
     };
   }
 

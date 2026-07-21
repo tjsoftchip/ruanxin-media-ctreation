@@ -8,6 +8,7 @@ import { registerWorkspacesRoutes } from "./workspaces.js";
 import { registerAudiobookRoutes } from "./audiobook.js";
 import { registerNovelRoutes } from "./novel.js";
 import { registerTtsRoutes } from "./tts.js";
+import { registerVideobookRoutes } from "./videobook.js";
 
 export function registerAllRoutes(app: Express): void {
   registerSettingsRoutes(app);
@@ -19,4 +20,5 @@ export function registerAllRoutes(app: Express): void {
   registerAudiobookRoutes(app);
   registerNovelRoutes(app);
   registerTtsRoutes(app);
+  registerVideobookRoutes(app);
 }
