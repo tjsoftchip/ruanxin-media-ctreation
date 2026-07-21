@@ -79,7 +79,13 @@ export type AudiobookPromptCategory =
   | "voice-style-optimize"
   | "voice-design-optimize";
 
-export type PromptTemplateCategory = NovelPromptCategory | AudiobookPromptCategory;
+export type VideobookPromptCategory =
+  | "videobook-scene-split"
+  | "videobook-scene-description"
+  | "videobook-t2i-prompt"
+  | "videobook-i2v-prompt";
+
+export type PromptTemplateCategory = NovelPromptCategory | AudiobookPromptCategory | VideobookPromptCategory;
 
 /** 类别中文名称映射 */
 export const PROMPT_CATEGORY_LABELS: Record<PromptTemplateCategory, string> = {
@@ -98,6 +104,10 @@ export const PROMPT_CATEGORY_LABELS: Record<PromptTemplateCategory, string> = {
   "audiobook-smart-workspace": "智能画板规划",
   "voice-style-optimize": "语音风格优化",
   "voice-design-optimize": "音色设计优化",
+  "videobook-scene-split": "场景拆分",
+  "videobook-scene-description": "场景描述",
+  "videobook-t2i-prompt": "生图提示词",
+  "videobook-i2v-prompt": "生视频提示词",
 };
 
 /** 小说创作类别列表 */
@@ -117,6 +127,14 @@ export const AUDIOBOOK_PROMPT_CATEGORIES: AudiobookPromptCategory[] = [
   "voice-design-optimize",
 ];
 
+/** Videobook 类别列表 */
+export const VIDEOBOOK_PROMPT_CATEGORIES: VideobookPromptCategory[] = [
+  "videobook-scene-split",
+  "videobook-scene-description",
+  "videobook-t2i-prompt",
+  "videobook-i2v-prompt",
+];
+
 /** 类别可用的变量占位符 */
 export const PROMPT_CATEGORY_VARIABLES: Record<PromptTemplateCategory, string[]> = {
   "inspiration": ["inspiration"],
@@ -134,6 +152,10 @@ export const PROMPT_CATEGORY_VARIABLES: Record<PromptTemplateCategory, string[]>
   "audiobook-smart-workspace": ["sceneDescription", "scriptSegments"],
   "voice-style-optimize": ["style"],
   "voice-design-optimize": ["voiceDescription"],
+  "videobook-scene-split": ["novelText", "characterList"],
+  "videobook-scene-description": ["text", "speaker", "emotion", "location", "cameraDirection"],
+  "videobook-t2i-prompt": ["scenePrompt", "characterDescription"],
+  "videobook-i2v-prompt": ["scenePrompt", "motionDescription"],
 };
 
 export interface PromptTemplate {
@@ -521,3 +543,52 @@ export interface NovelToAudiobookExport {
     segments: NovelSegment[];
   }[];
 }
+
+// ==================== Videobook / 漫剧类型 ====================
+
+export interface VideobookScene {
+  id: string;
+  order: number;
+  title: string;
+  scenePrompt: string;
+  cameraDirection?: string;
+  characterIds: string[];
+  imageStatus: "pending" | "generating" | "ready" | "error";
+  imageUrl: string | null;
+  imageSource: "comfyui-t2i" | "external" | null;
+  imagePrompt?: string;
+  videoStatus: "pending" | "generating" | "ready" | "error";
+  videoUrl: string | null;
+  videoDuration?: number;
+  audioStatus: "pending" | "generating" | "ready" | "error";
+  audioUrl: string | null;
+  audioDuration?: number;
+  panelLayout?: {
+    pageLayout: "single" | "split-2" | "grid-4" | "grid-6";
+    gridPosition?: { row: number; col: number; rowSpan: number; colSpan: number };
+    caption?: string;
+  };
+  transition?: "cut" | "fade" | "dissolve";
+}
+
+export interface VideobookCharacter {
+  id: string;
+  name: string;
+  imageUrl?: string;
+  description?: string;
+}
+
+export type StoredVideobookWorkspace = {
+  id: string;
+  type: "videobook";
+  name: string;
+  sourceType: "novel" | "audiobook" | null;
+  sourceWorkspaceId: string | null;
+  scenes: VideobookScene[];
+  characters: VideobookCharacter[];
+  audioSource: "mimo-tts" | "moss-tts" | "comfyui";
+  comfyuiUrl: string;
+  status: "scenes" | "storyboarding" | "composing" | "video" | "audio" | "rendering" | "ready";
+  createdAt: string;
+  updatedAt: string;
+};
