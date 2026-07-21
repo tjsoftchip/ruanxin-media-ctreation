@@ -188,6 +188,9 @@ import type {
   NovelChapter,
   NovelProject,
   StoredNovelWorkspace,
+  VideobookScene,
+  VideobookCharacter,
+  StoredVideobookWorkspace,
 } from "../src/types/novel";
 
 export type {
@@ -198,50 +201,9 @@ export type {
   NovelChapter,
   NovelProject,
   StoredNovelWorkspace,
-};
-
-// ====== Videobook 类型（未来） ======
-
-export type VideobookScene = {
-  id: string;
-  order: number;
-  title: string;
-  scenePrompt: string;
-  cameraDirection?: string;
-  characterIds: string[];
-  imageStatus: "pending" | "generating" | "ready" | "error";
-  imageUrl: string | null;
-  imageSource: "comfyui-t2i" | "external" | null;
-  imagePrompt?: string;
-  videoStatus: "pending" | "generating" | "ready" | "error";
-  videoUrl: string | null;
-  videoDuration?: number;
-  audioStatus: "pending" | "generating" | "ready" | "error";
-  audioUrl: string | null;
-  audioDuration?: number;
-  transition?: "cut" | "fade" | "dissolve";
-};
-
-export type VideobookCharacter = {
-  id: string;
-  name: string;
-  imageUrl?: string;
-  description?: string;
-};
-
-export type StoredVideobookWorkspace = {
-  id: string;
-  type: "videobook";
-  name: string;
-  sourceType: "novel" | "audiobook" | null;
-  sourceWorkspaceId: string | null;
-  scenes: VideobookScene[];
-  characters: VideobookCharacter[];
-  audioSource: "mimo-tts" | "moss-tts" | "comfyui";
-  comfyuiUrl: string;
-  status: "scenes" | "storyboarding" | "video" | "audio" | "rendering" | "ready";
-  createdAt: string;
-  updatedAt: string;
+  VideobookScene,
+  VideobookCharacter,
+  StoredVideobookWorkspace,
 };
 
 // ====== 工作区通用类型 ======
@@ -249,7 +211,8 @@ export type StoredVideobookWorkspace = {
 export type StoredWorkspace =
   | StoredBoardWorkspace
   | StoredAudiobookWorkspace
-  | StoredNovelWorkspace;
+  | StoredNovelWorkspace
+  | StoredVideobookWorkspace;
 
 export type WorkspaceStore = {
   activeWorkspaceId: string | null;
@@ -258,7 +221,7 @@ export type WorkspaceStore = {
 
 export type WorkspaceIndexItem = {
   id: string;
-  type: "board" | "audiobook" | "novel";
+  type: "board" | "audiobook" | "novel" | "videobook";
   name: string;
   createdAt: string;
   updatedAt: string;
@@ -266,6 +229,7 @@ export type WorkspaceIndexItem = {
   segmentCount?: number;
   chapterCount?: number;
   wordCount?: number;
+  sceneCount?: number;
   nodeCount?: number;
   edgeCount?: number;
   stashCount?: number;

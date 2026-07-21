@@ -310,6 +310,14 @@ export function buildWorkspaceIndexItem(workspace: StoredWorkspace): WorkspaceIn
       wordCount: np.chapters.reduce((sum, ch) => sum + ch.content.length, 0)
     };
   }
+  if (workspace.type === "videobook") {
+    return {
+      ...base,
+      characterCount: workspace.characters.length,
+      sceneCount: workspace.scenes.length,
+      phase: workspace.status
+    };
+  }
   return {
     ...base,
     nodeCount: workspace.nodes.length,

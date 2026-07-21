@@ -575,14 +575,22 @@ export function registerWorkspacesRoutes(app: Express): void {
           };
         }
 
+        if (current.type === "board") {
+          return {
+            ...current,
+            name: normalizeWorkspaceName(req.body?.name ?? current.name),
+            updatedAt: now,
+            nodes: Array.isArray(req.body?.nodes) ? req.body.nodes : current.nodes,
+            edges: Array.isArray(req.body?.edges) ? req.body.edges : current.edges,
+            stashItems: Array.isArray(req.body?.stashItems) ? current.stashItems : current.stashItems,
+            viewport: req.body?.viewport ?? current.viewport
+          };
+        }
+
         return {
           ...current,
           name: normalizeWorkspaceName(req.body?.name ?? current.name),
-          updatedAt: now,
-          nodes: Array.isArray(req.body?.nodes) ? req.body.nodes : current.nodes,
-          edges: Array.isArray(req.body?.edges) ? req.body.edges : current.edges,
-          stashItems: Array.isArray(req.body?.stashItems) ? current.stashItems : current.stashItems,
-          viewport: req.body?.viewport ?? current.viewport
+          updatedAt: now
         };
       });
       res.json(updated);
