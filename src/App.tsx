@@ -307,6 +307,7 @@ const LLM_API_KEY_STORAGE_KEY = "mimo-llm-api-key";
 const LLM_MODEL_STORAGE_KEY = "mimo-llm-model";
 const DEFAULT_LLM_BASE_URL = "https://api.xiaomimimo.com/v1";
 const DEFAULT_LLM_MODEL = "mimo-v2.5-pro";
+const TTS_PROVIDER_STORAGE_KEY = "mimo-tts-provider";
 
 const allowedAudioTypes = new Set(["audio/mpeg", "audio/mp3", "audio/mp4", "audio/m4a", "audio/wav", "audio/x-wav", "audio/wave", "video/mp4"]);
 const maxAudioBytes = Math.floor(7.5 * 1024 * 1024);
@@ -353,6 +354,9 @@ function StudioApp() {
   const [availableModels, setAvailableModels] = useState<string[]>([]);
   const [modelsLoading, setModelsLoading] = useState(false);
   const [modelsError, setModelsError] = useState<string | null>(null);
+  const [ttsProviderName, setTtsProviderName] = useState<string>(() => localStorage.getItem(TTS_PROVIDER_STORAGE_KEY) || "mimo");
+  const [ttsProviderBaseUrl, setTtsProviderBaseUrl] = useState("");
+  const [ttsProviderModel, setTtsProviderModel] = useState("");
   const topbarHoverTimerRef = useRef<number | null>(null);
 
   // ---- 有声书导出对话框状态 ----
@@ -516,7 +520,7 @@ function StudioApp() {
         throw new Error(`API 配置加载失败：HTTP ${response.status}`);
       }
 
-      const settings = (await response.json()) as ApiSettingsResponse & { llm?: { baseUrl: string; apiKey: string; modelName: string } };
+      const settings = (await response.json()) as ApiSettingsResponse & { llm?: { baseUrl: string; apiKey: string; modelName: string }; ttsProvider?: { name: string; baseUrl?: string; model?: string } };
       const localKey = localStorage.getItem(API_KEY_STORAGE_KEY) || "";
       const localEndpoint = localStorage.getItem(API_ENDPOINT_STORAGE_KEY) || "";
       const nextKey = settings.apiKey || localKey || DEFAULT_API_KEY;
@@ -535,6 +539,14 @@ function StudioApp() {
         setLlmApiKey(llmKey);
         setLlmBaseUrl(llmUrl);
         setLlmModelName(llmModel);
+      }
+
+      // TTS provider settings
+      if (settings.ttsProvider) {
+        const storedName = localStorage.getItem(TTS_PROVIDER_STORAGE_KEY) || settings.ttsProvider.name;
+        setTtsProviderName(storedName);
+        setTtsProviderBaseUrl(settings.ttsProvider.baseUrl || "");
+        setTtsProviderModel(settings.ttsProvider.model || "");
       }
 
       if (!settings.configured && localKey) {
@@ -564,6 +576,21 @@ function StudioApp() {
       if (!localStorage.getItem(API_KEY_STORAGE_KEY)) {
         setShowApiKeyModal(true);
       }
+    }
+  }
+
+  async function loadTtsProviderSettings() {
+    try {
+      const response = await fetch("/api/tts/settings");
+      if (response.ok) {
+        const cfg = await response.json() as { name: string; baseUrl?: string; model?: string; apiKey?: string };
+        setTtsProviderName(cfg.name || "mimo");
+        setTtsProviderBaseUrl(cfg.baseUrl || "");
+        setTtsProviderModel(cfg.model || "");
+        localStorage.setItem(TTS_PROVIDER_STORAGE_KEY, cfg.name || "mimo");
+      }
+    } catch (error) {
+      console.warn("[settings] failed to load TTS provider settings", error);
     }
   }
 
@@ -631,6 +658,7 @@ function StudioApp() {
     }
     void persistApiSettings(trimmedKey, trimmedEndpoint || DEFAULT_API_ENDPOINT);
     void saveLlmSettings();
+    void saveTtsProviderSettings();
     closeApiKeyModal();
     void loadStatus();
   }
@@ -644,6 +672,25 @@ function StudioApp() {
       });
     } catch (error) {
       console.warn("[settings] failed to persist API settings", error);
+    }
+  }
+
+  async function saveTtsProviderSettings() {
+    const name = ttsProviderName;
+    localStorage.setItem(TTS_PROVIDER_STORAGE_KEY, name);
+    const body: Record<string, unknown> = { name };
+    if (name !== "mimo") {
+      if (ttsProviderBaseUrl.trim()) body.baseUrl = ttsProviderBaseUrl.trim();
+      if (ttsProviderModel.trim()) body.model = ttsProviderModel.trim();
+    }
+    try {
+      await fetch("/api/tts/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      });
+    } catch (error) {
+      console.warn("[settings] failed to persist TTS provider settings", error);
     }
   }
 
@@ -662,6 +709,8 @@ function StudioApp() {
     setApiKeyInput(apiKey);
     setApiEndpointInput(apiEndpoint);
     setShowApiKeyModal(true);
+    // 加载 TTS provider 设置
+    void loadTtsProviderSettings();
   }
 
   function closeApiKeyModal() {
@@ -1686,46 +1735,88 @@ function StudioApp() {
                 />
               ) : settingsTab === "tts" ? (
                 <>
-                  <p className="api-key-modal-hint">
-                    请输入您的 MiMo API Key。可前往{" "}
-                    <a href="https://platform.xiaomimimo.com/" target="_blank" rel="noopener noreferrer">
-                      platform.xiaomimimo.com
-                    </a>{" "}
-                    获取。
-                  </p>
-                  <input
-                    type="text"
-                    className="api-key-input"
-                    value={apiKeyInput}
-                    onChange={(e) => setApiKeyInput(e.target.value)}
-                    placeholder="sk-..."
-                    spellCheck={false}
-                  />
-                  {apiKey === DEFAULT_API_KEY && (
-                    <p className="api-key-modal-warn">
-                      <AlertTriangle size={14} />
-                      当前使用的默认 Key 不可长期使用，不保证可用性，建议尽快配置自己的密钥。
-                    </p>
-                  )}
-                  <div className="api-endpoint-section">
-                    <p className="api-key-modal-hint">
-                      API 地址（可选，留空使用默认地址）：
-                    </p>
-                    <input
-                      type="text"
-                      className="api-key-input"
-                      value={apiEndpointInput}
-                      onChange={(e) => setApiEndpointInput(e.target.value)}
-                      placeholder="https://api.xiaomimimo.com/v1/chat/completions"
-                      spellCheck={false}
-                    />
-                    <p className="api-endpoint-hint">
-                      token 套餐计划可使用：https://token-plan-cn.xiaomimimo.com/v1/chat/completions
-                    </p>
-                    <p className="api-endpoint-hint">
-                      非套餐请保持默认
-                    </p>
-                  </div>
+				<label className="api-key-modal-label">TTS 提供商</label>
+				<select
+					className="api-key-input"
+					value={ttsProviderName}
+					onChange={(e) => {
+						setTtsProviderName(e.target.value);
+					}}
+				>
+					<option value="mimo">MiMo (xiaomimimo.com)</option>
+					<option value="moss-tts">MOSS-TTS (本地开源)</option>
+				</select>
+
+				{ttsProviderName === "mimo" ? (
+					<>
+						<p className="api-key-modal-hint">
+							请输入您的 MiMo API Key。可前往{" "}
+							<a href="https://platform.xiaomimimo.com/" target="_blank" rel="noopener noreferrer">
+								platform.xiaomimimo.com
+							</a>{" "}
+							获取。
+						</p>
+						<input
+							type="text"
+							className="api-key-input"
+							value={apiKeyInput}
+							onChange={(e) => setApiKeyInput(e.target.value)}
+							placeholder="sk-..."
+							spellCheck={false}
+						/>
+						{apiKey === DEFAULT_API_KEY && (
+							<p className="api-key-modal-warn">
+								<AlertTriangle size={14} />
+								当前使用的默认 Key 不可长期使用，不保证可用性，建议尽快配置自己的密钥。
+							</p>
+						)}
+						<div className="api-endpoint-section">
+							<p className="api-key-modal-hint">
+								API 地址（可选，留空使用默认地址）：
+							</p>
+							<input
+								type="text"
+								className="api-key-input"
+								value={apiEndpointInput}
+								onChange={(e) => setApiEndpointInput(e.target.value)}
+								placeholder="https://api.xiaomimimo.com/v1/chat/completions"
+								spellCheck={false}
+							/>
+							<p className="api-endpoint-hint">
+								token 套餐计划可使用：https://token-plan-cn.xiaomimimo.com/v1/chat/completions
+							</p>
+							<p className="api-endpoint-hint">
+								非套餐请保持默认
+							</p>
+						</div>
+					</>
+				) : (
+					<>
+						<p className="api-key-modal-hint">
+							配置本地 MOSS-TTS 服务地址。
+							<br />
+							项目地址：<a href="https://github.com/lyogavin/moss-tts" target="_blank" rel="noopener noreferrer">github.com/lyogavin/moss-tts</a>
+						</p>
+						<label className="api-key-modal-label">Base URL</label>
+						<input
+							type="text"
+							className="api-key-input"
+							value={ttsProviderBaseUrl}
+							onChange={(e) => setTtsProviderBaseUrl(e.target.value)}
+							placeholder="http://localhost:8085"
+							spellCheck={false}
+						/>
+						<label className="api-key-modal-label">Model（可选）</label>
+						<input
+							type="text"
+							className="api-key-input"
+							value={ttsProviderModel}
+							onChange={(e) => setTtsProviderModel(e.target.value)}
+							placeholder="moss-tts"
+							spellCheck={false}
+						/>
+					</>
+				)}
                 </>
               ) : (
                 <>

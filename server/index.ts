@@ -4,6 +4,8 @@ import express, { type NextFunction, type Request, type Response } from "express
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import multer from "multer";
+import { createProvider, getDefaultTtsProviderSettings } from "./providers/index.js";
+import type { TtsProvider } from "./providers/types.js";
 
 dotenv.config();
 
@@ -137,6 +139,12 @@ type StoredSettings = {
   apiEndpoint?: string;
   llm: LlmSettings;
   prompts?: StoredPromptTemplate[];
+  ttsProvider?: {
+    name: string;
+    baseUrl?: string;
+    model?: string;
+    apiKey?: string;
+  };
 };
 
 // ====== 有声书专用类型 ======
@@ -358,6 +366,20 @@ app.use(cors());
 // 画板会持久化参考音频和生成产物的 data URL，本地工作站需要更高的 JSON 限制。
 app.use(express.json({ limit: "80mb" }));
 
+async function createProviderFromRequest(req: { headers: Record<string, string | string[] | undefined> }): Promise<TtsProvider> {
+  const sfp = path.join(dataDir, "settings.json");
+  let settings: Record<string, unknown> = {};
+  try {
+    const raw = await readFile(sfp, "utf-8");
+    settings = JSON.parse(raw);
+  } catch { /* ignore */ }
+  const hdrs: { "x-api-key"?: string; "x-api-endpoint"?: string } = {};
+  const h = req.headers;
+  if (typeof h["x-api-key"] === "string") hdrs["x-api-key"] = h["x-api-key"];
+  if (typeof h["x-api-endpoint"] === "string") hdrs["x-api-endpoint"] = h["x-api-endpoint"];
+  return createProvider(settings, hdrs);
+}
+
 function getApiConfig(req: { headers: Record<string, string | string[] | undefined> }): { apiKey: string | undefined; apiEndpoint: string } {
   const headerKey = req.headers["x-api-key"];
   const apiKey = (typeof headerKey === "string" && headerKey.trim()) ? headerKey.trim() : process.env.MIMO_API_KEY;
@@ -387,7 +409,8 @@ app.get("/api/settings", async (_req, res, next) => {
       apiKey: settings.apiKey ?? process.env.MIMO_API_KEY ?? "",
       apiEndpoint: settings.apiEndpoint ?? mimoEndpoint,
       configured: Boolean(settings.apiKey || process.env.MIMO_API_KEY),
-      llm: stored.llm
+      llm: stored.llm,
+      ttsProvider: stored.ttsProvider || getDefaultTtsProviderSettings()
     });
   } catch (error) {
     next(error);
@@ -439,6 +462,42 @@ app.put("/api/llm/settings", async (req: Request<unknown, unknown, LlmSettings>,
     const llm: LlmSettings = { baseUrl, apiKey, modelName };
     await writeLlmSettings(llm);
     res.json(llm);
+  } catch (error) {
+    next(error);
+  }
+});
+
+// ====== TTS 提供商配置 API ======
+
+app.get("/api/tts/settings", async (_req, res, next) => {
+  try {
+    const stored = await readStoredSettings();
+    res.json(stored.ttsProvider || getDefaultTtsProviderSettings());
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.put("/api/tts/settings", async (req, res, next) => {
+  try {
+    const body = req.body as Record<string, unknown>;
+    const name = typeof body.name === "string" ? body.name.trim() : "";
+    if (!name) {
+      return res.status(400).json({ error: "TTS 提供商名称不能为空" });
+    }
+
+    const ttsProvider = {
+      name,
+      baseUrl: typeof body.baseUrl === "string" ? body.baseUrl.trim() : undefined,
+      model: typeof body.model === "string" ? body.model.trim() : undefined,
+      apiKey: typeof body.apiKey === "string" ? body.apiKey.trim() : undefined,
+    };
+
+    const existing = await readStoredSettings();
+    const merged: StoredSettings = { ...existing, ttsProvider };
+    await mkdir(dataDir, { recursive: true });
+    await writeJsonFile(settingsFilePath, merged);
+    res.json(ttsProvider);
   } catch (error) {
     next(error);
   }
@@ -1820,34 +1879,27 @@ app.post("/api/audiobook/:id/characters/:charId/voice", async (req, res, next) =
     }
 
     const testText = await generateAudiobookCharacterVoiceSampleText(workspace, character, llm);
-    const payload: MimoVoiceDesignPayload = {
-      model: "mimo-v2.5-tts-voicedesign",
-      messages: [
-        { role: "user", content: optimizedVoiceDescription || character.voiceDescription },
-        { role: "assistant", content: testText }
-      ],
-      audio: { format: "wav" }
-    };
 
-    const upstreamResponse = await fetch(apiEndpoint, {
-      method: "POST",
-      headers: { "api-key": apiKey, "Content-Type": "application/json" },
-      body: JSON.stringify(payload)
-    });
-
-    const responseText = await upstreamResponse.text();
-    if (!upstreamResponse.ok) {
-      const errorMessage = `音色生成失败：HTTP ${upstreamResponse.status}`;
+    let provider: TtsProvider;
+    try {
+      provider = await createProviderFromRequest(req);
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : "TTS 提供商配置错误";
       const updatedCharacter = await updateAudiobookCharacter(req.params.id, req.params.charId, (target) => {
         target.voiceStatus = "error";
         target.voiceError = errorMessage;
       });
-      return res.status(upstreamResponse.status).json({ error: updatedCharacter.voiceError, details: responseText });
+      return res.status(500).json({ error: updatedCharacter.voiceError });
     }
 
-    const audioData = extractAudioData(parseJson(responseText));
-    if (!audioData) {
-      const errorMessage = "音色生成失败：响应中没有音频数据";
+    let voiceResult;
+    try {
+      voiceResult = await provider.voiceDesign({
+        text: testText,
+        voiceDescription: optimizedVoiceDescription || character.voiceDescription,
+      });
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : "音色生成失败";
       const updatedCharacter = await updateAudiobookCharacter(req.params.id, req.params.charId, (target) => {
         target.voiceStatus = "error";
         target.voiceError = errorMessage;
@@ -1855,9 +1907,7 @@ app.post("/api/audiobook/:id/characters/:charId/voice", async (req, res, next) =
       return res.status(502).json({ error: updatedCharacter.voiceError });
     }
 
-    // 保存音色音频到文件，避免内联 base64 导致 OOM
-    const voiceDataUrl = `data:audio/wav;base64,${audioData}`;
-    const voiceFileRef = await saveAudioToFile(req.params.id, `voice-${req.params.charId}`, voiceDataUrl);
+    const voiceFileRef = await saveAudioToFile(req.params.id, `voice-${req.params.charId}`, voiceResult.audioDataUrl);
 
     const updatedCharacter = await updateAudiobookCharacter(req.params.id, req.params.charId, (target) => {
       target.voiceDataUrl = voiceFileRef;
@@ -2053,9 +2103,13 @@ app.post("/api/audiobook/:id/generate", async (req, res, next) => {
       return res.status(404).json({ error: "有声书工作区不存在。" });
     }
 
-    const { apiKey, apiEndpoint } = getApiConfig(req);
-    if (!apiKey) {
-      return res.status(500).json({ error: "MIMO_API_KEY is not configured." });
+    let ttsProvider: TtsProvider;
+    try {
+      ttsProvider = await createProviderFromRequest(req);
+    } catch (error) {
+      return res.status(500).json({
+        error: error instanceof Error ? error.message : "TTS 提供商配置错误"
+      });
     }
 
     const chapter = getActiveAudiobookChapter(workspace);
@@ -2080,7 +2134,7 @@ app.post("/api/audiobook/:id/generate", async (req, res, next) => {
           return targetChapter.products.map((product) => ({ ...product }));
         });
 
-      startAudiobookGenerationJob(req.params.id, apiKey, apiEndpoint);
+      startAudiobookGenerationJob(req.params.id, ttsProvider);
       return res.status(202).json({ products, running: true });
     }
 
@@ -2111,7 +2165,7 @@ app.post("/api/audiobook/:id/generate", async (req, res, next) => {
       return targetChapter.products.map((product) => ({ ...product }));
     });
 
-    startAudiobookGenerationJob(req.params.id, apiKey, apiEndpoint);
+    startAudiobookGenerationJob(req.params.id, ttsProvider);
     res.status(202).json({ products, running: true });
   } catch (error) {
     next(error);
@@ -2120,9 +2174,13 @@ app.post("/api/audiobook/:id/generate", async (req, res, next) => {
 
 app.post("/api/audiobook/:id/products/:productId/retry", async (req, res, next) => {
   try {
-    const { apiKey, apiEndpoint } = getApiConfig(req);
-    if (!apiKey) {
-      return res.status(500).json({ error: "MIMO_API_KEY is not configured." });
+    let ttsProvider: TtsProvider;
+    try {
+      ttsProvider = await createProviderFromRequest(req);
+    } catch (error) {
+      return res.status(500).json({
+        error: error instanceof Error ? error.message : "TTS 提供商配置错误"
+      });
     }
 
     let product = await updateAudiobookProduct(req.params.id, req.params.productId, (target) => {
@@ -2165,7 +2223,7 @@ app.post("/api/audiobook/:id/products/:productId/retry", async (req, res, next) 
 
     const startMs = Date.now();
     try {
-      const audioDataUrl = await synthesizeAudiobookProduct(req.params.id, product, apiKey, apiEndpoint);
+      const audioDataUrl = await synthesizeAudiobookProduct(req.params.id, product, ttsProvider);
       const fileRef = await saveAudioToFile(req.params.id, product.id, audioDataUrl);
       const updatedProduct = await updateAudiobookProduct(req.params.id, product.id, (target) => {
         target.audioDataUrl = fileRef;
@@ -2764,21 +2822,9 @@ app.post("/api/tts/voicedesign", async (req: Request<unknown, unknown, VoiceDesi
   const startedAt = Date.now();
 
   try {
-    const { apiKey, apiEndpoint } = getApiConfig(req);
-    if (!apiKey) {
-      return res.status(500).json({
-        error: "MIMO_API_KEY is not configured. Copy .env.example to .env and set your key."
-      });
-    }
-
     const voiceDescription = String(req.body?.voiceDescription || "").trim();
     const text = String(req.body?.text || "").trim();
     const instruction = String(req.body?.instruction || "").trim();
-    const outputFormat = String(req.body?.format || "wav").trim();
-
-    if (outputFormat !== "wav") {
-      return res.status(400).json({ error: "Only wav output is supported in this debugger." });
-    }
 
     if (!voiceDescription) {
       return res.status(400).json({ error: "Voice design description is required." });
@@ -2788,67 +2834,25 @@ app.post("/api/tts/voicedesign", async (req: Request<unknown, unknown, VoiceDesi
       return res.status(400).json({ error: "Synthesis text is required." });
     }
 
-    const payload: MimoVoiceDesignPayload = {
-      model: "mimo-v2.5-tts-voicedesign",
-      messages: [
-        { role: "user", content: voiceDescription },
-        { role: "assistant", content: text }
-      ],
-      audio: {
-        format: "wav"
-      }
-    };
+    let provider: TtsProvider;
+    try {
+      provider = await createProviderFromRequest(req);
+    } catch (error) {
+      return res.status(500).json({
+        error: error instanceof Error ? error.message : "TTS 提供商配置错误"
+      });
+    }
 
-    const upstreamResponse = await fetch(apiEndpoint, {
-      method: "POST",
-      headers: {
-        "api-key": apiKey,
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify(payload)
-    });
-
-    const responseText = await upstreamResponse.text();
+    const result = await provider.voiceDesign({ text, voiceDescription, instruction });
     const elapsedMs = Date.now() - startedAt;
-    const parsed = parseJson(responseText);
-
-    if (!upstreamResponse.ok) {
-      return res.status(upstreamResponse.status).json({
-        error: "MiMo voice design request failed.",
-        status: upstreamResponse.status,
-        elapsedMs,
-        details: parsed ?? responseText,
-        request: redactVoiceDesignPayload(payload)
-      });
-    }
-
-    if (!parsed) {
-      return res.status(502).json({
-        error: "MiMo API returned a non-JSON response.",
-        elapsedMs,
-        details: responseText.slice(0, 1000),
-        request: redactVoiceDesignPayload(payload)
-      });
-    }
-
-    const audioData = extractAudioData(parsed);
-    if (!audioData) {
-      return res.status(502).json({
-        error: "MiMo API response did not include choices[0].message.audio.data.",
-        elapsedMs,
-        details: parsed,
-        request: redactVoiceDesignPayload(payload)
-      });
-    }
-
+    const providerName = provider.name;
     res.json({
-      audioDataUrl: `data:audio/wav;base64,${audioData}`,
-      fileName: `mimo-voicedesign-${new Date().toISOString().replace(/[:.]/g, "-")}.wav`,
+      audioDataUrl: result.audioDataUrl,
+      fileName: `${providerName}-voicedesign-${new Date().toISOString().replace(/[:.]/g, "-")}.wav`,
       elapsedMs,
-      request: redactVoiceDesignPayload(payload),
+      provider: providerName,
       response: {
-        audioBytesApprox: Math.floor((audioData.length * 3) / 4),
-        choiceCount: getChoiceCount(parsed)
+        audioBytesApprox: Math.floor((result.audioDataUrl.length * 3) / 4),
       }
     });
   } catch (error) {
@@ -2860,20 +2864,8 @@ app.post("/api/tts/voiceclone", upload.single("voice"), async (req: Request, res
   const startedAt = Date.now();
 
   try {
-    const { apiKey, apiEndpoint } = getApiConfig(req);
-    if (!apiKey) {
-      return res.status(500).json({
-        error: "MIMO_API_KEY is not configured. Copy .env.example to .env and set your key."
-      });
-    }
-
     const text = String(req.body.text || "").trim();
     const instruction = String(req.body.instruction || "").trim();
-    const outputFormat = String(req.body.format || "wav").trim();
-
-    if (outputFormat !== "wav") {
-      return res.status(400).json({ error: "Only wav output is supported in this debugger." });
-    }
 
     if (!text) {
       return res.status(400).json({ error: "Synthesis text is required." });
@@ -2893,68 +2885,27 @@ app.post("/api/tts/voiceclone", upload.single("voice"), async (req: Request, res
     }
 
     const audioBase64 = req.file.buffer.toString("base64");
-    const payload: MimoPayload = {
-      model: "mimo-v2.5-tts-voiceclone",
-      messages: [
-        { role: "user", content: instruction },
-        { role: "assistant", content: text }
-      ],
-      audio: {
-        format: "wav",
-        voice: `data:${voiceMime};base64,${audioBase64}`
-      }
-    };
+    const referenceAudioDataUrl = `data:${voiceMime};base64,${audioBase64}`;
 
-    const upstreamResponse = await fetch(apiEndpoint, {
-      method: "POST",
-      headers: {
-        "api-key": apiKey,
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify(payload)
-    });
+    let provider: TtsProvider;
+    try {
+      provider = await createProviderFromRequest(req);
+    } catch (error) {
+      return res.status(500).json({
+        error: error instanceof Error ? error.message : "TTS 提供商配置错误"
+      });
+    }
 
-    const responseText = await upstreamResponse.text();
+    const result = await provider.voiceClone({ text, referenceAudioDataUrl, instruction });
     const elapsedMs = Date.now() - startedAt;
-    const parsed = parseJson(responseText);
-
-    if (!upstreamResponse.ok) {
-      return res.status(upstreamResponse.status).json({
-        error: "MiMo API request failed.",
-        status: upstreamResponse.status,
-        elapsedMs,
-        details: parsed ?? responseText,
-        request: redactPayload(payload, req.file)
-      });
-    }
-
-    if (!parsed) {
-      return res.status(502).json({
-        error: "MiMo API returned a non-JSON response.",
-        elapsedMs,
-        details: responseText.slice(0, 1000),
-        request: redactPayload(payload, req.file)
-      });
-    }
-
-    const audioData = extractAudioData(parsed);
-    if (!audioData) {
-      return res.status(502).json({
-        error: "MiMo API response did not include choices[0].message.audio.data.",
-        elapsedMs,
-        details: parsed,
-        request: redactPayload(payload, req.file)
-      });
-    }
-
+    const providerName = provider.name;
     res.json({
-      audioDataUrl: `data:audio/wav;base64,${audioData}`,
-      fileName: `mimo-voiceclone-${new Date().toISOString().replace(/[:.]/g, "-")}.wav`,
+      audioDataUrl: result.audioDataUrl,
+      fileName: `${providerName}-voiceclone-${new Date().toISOString().replace(/[:.]/g, "-")}.wav`,
       elapsedMs,
-      request: redactPayload(payload, req.file),
+      provider: providerName,
       response: {
-        audioBytesApprox: Math.floor((audioData.length * 3) / 4),
-        choiceCount: getChoiceCount(parsed)
+        audioBytesApprox: Math.floor((result.audioDataUrl.length * 3) / 4),
       }
     });
   } catch (error) {
@@ -4287,11 +4238,28 @@ function normalizeStoredSettings(value: unknown): StoredSettings {
     }) as StoredPromptTemplate[];
   }
 
+  // ttsProvider
+  let ttsProvider: StoredSettings["ttsProvider"];
+  const ttsRaw = candidate.ttsProvider;
+  if (ttsRaw && typeof ttsRaw === "object") {
+    const t = ttsRaw as Record<string, unknown>;
+    const name = typeof t.name === "string" ? t.name.trim() : "";
+    if (name) {
+      ttsProvider = {
+        name,
+        baseUrl: typeof t.baseUrl === "string" ? t.baseUrl.trim() : undefined,
+        model: typeof t.model === "string" ? t.model.trim() : undefined,
+        apiKey: typeof t.apiKey === "string" ? t.apiKey.trim() : undefined,
+      };
+    }
+  }
+
   return {
     ...(apiKey ? { apiKey } : {}),
     ...(apiEndpoint ? { apiEndpoint } : {}),
     llm,
-    prompts
+    prompts,
+    ...(ttsProvider ? { ttsProvider } : {}),
   };
 }
 
@@ -4425,13 +4393,13 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function startAudiobookGenerationJob(workspaceId: string, apiKey: string, apiEndpoint: string): void {
+function startAudiobookGenerationJob(workspaceId: string, provider: TtsProvider): void {
   if (activeAudiobookGenerationJobs.has(workspaceId)) {
     return;
   }
 
   activeAudiobookGenerationJobs.add(workspaceId);
-  void generateAudiobookProductsInBatches(workspaceId, apiKey, apiEndpoint)
+  void generateAudiobookProductsInBatches(workspaceId, provider)
     .catch((error) => {
       console.error("[audiobook:generate] background generation failed", error);
     })
@@ -4462,7 +4430,7 @@ async function fetchTextWithTimeout(
   }
 }
 
-async function generateAudiobookProductsInBatches(workspaceId: string, apiKey: string, apiEndpoint: string): Promise<void> {
+async function generateAudiobookProductsInBatches(workspaceId: string, ttsProviderForAudiobook: TtsProvider): Promise<void> {
   const batchSize = 2; // 减少并发数量，降低内存压力
 
   while (true) {
@@ -4506,7 +4474,7 @@ async function generateAudiobookProductsInBatches(workspaceId: string, apiKey: s
 
       const startMs = Date.now();
       try {
-        const audioDataUrl = await synthesizeAudiobookProduct(workspaceId, product, apiKey, apiEndpoint);
+        const audioDataUrl = await synthesizeAudiobookProduct(workspaceId, product, ttsProviderForAudiobook);
         // 音频存为独立文件，避免 workspace JSON 膨胀导致 OOM
         const fileRef = await saveAudioToFile(workspaceId, product.id, audioDataUrl);
         await updateAudiobookProduct(workspaceId, product.id, (target) => {
@@ -4535,8 +4503,7 @@ async function generateAudiobookProductsInBatches(workspaceId: string, apiKey: s
 async function synthesizeAudiobookProduct(
   workspaceId: string,
   product: AudiobookProduct,
-  apiKey: string,
-  apiEndpoint: string
+  provider: TtsProvider
 ): Promise<string> {
   const character = await getAudiobookCharacterSnapshot(workspaceId, product.characterId, product.characterName);
   if (!character?.voiceDataUrl) {
@@ -4549,39 +4516,13 @@ async function synthesizeAudiobookProduct(
     throw new Error(`${product.characterName || "当前角色"}的音色文件不存在，请重新生成音色。`);
   }
 
-  const payload: MimoPayload = {
-    model: "mimo-v2.5-tts-voiceclone",
-    messages: [
-      { role: "user", content: product.instruction },
-      { role: "assistant", content: product.text }
-    ],
-    audio: {
-      format: "wav",
-      voice: resolvedVoiceUrl
-    }
-  };
+  const result = await provider.voiceClone({
+    text: product.text,
+    referenceAudioDataUrl: resolvedVoiceUrl,
+    instruction: product.instruction,
+  });
 
-  const { response: upstreamResponse, text: responseText } = await fetchTextWithTimeout(apiEndpoint, {
-    method: "POST",
-    headers: { "api-key": apiKey, "Content-Type": "application/json" },
-    body: JSON.stringify(payload)
-  }, audiobookProductTimeoutMs);
-  if (!upstreamResponse.ok) {
-    throw new Error(`voiceclone失败：HTTP ${upstreamResponse.status}`);
-  }
-
-  let parsed: unknown;
-  try {
-    parsed = parseJson(responseText);
-    const audioData = extractAudioData(parsed);
-    if (!audioData) {
-      throw new Error("voiceclone响应中没有音频数据");
-    }
-    return `data:audio/wav;base64,${audioData}`;
-  } finally {
-    // 释放大对象引用
-    parsed = null;
-  }
+  return result.audioDataUrl;
 }
 
 async function getAudiobookCharacterSnapshot(workspaceId: string, characterId: string | null, characterName?: string): Promise<AudiobookCharacter | null> {
