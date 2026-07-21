@@ -48,14 +48,16 @@ import {
   Trash2,
   Wand2,
   X,
-  FileText
+  FileText,
+  Video
 } from "lucide-react";
 import { ChangeEvent, MouseEvent, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getBezierPath } from "@xyflow/react";
 import JSZip from "jszip";
 import NovelConsole from "./components/novel/NovelConsole";
+import VideobookConsole from "./components/videobook/VideobookConsole";
 import { PromptManager } from "./components/PromptManager";
-import type { NovelProject, PromptTemplate } from "./types/novel";
+import type { NovelProject, PromptTemplate, StoredVideobookWorkspace } from "./types/novel";
 import type { AudiobookCharacter } from "../server/types";
 
 type StatusResponse = {
@@ -75,7 +77,7 @@ type ApiSettingsResponse = {
 type WorkspaceSummary = {
   id: string;
   name: string;
-  type: "board" | "audiobook" | "novel";
+  type: "board" | "audiobook" | "novel" | "videobook";
   createdAt: string;
   updatedAt: string;
   nodeCount?: number;
@@ -162,7 +164,8 @@ type NovelWorkspacePayload = {
   novelProject: NovelProject;
 };
 
-type WorkspacePayload = BoardWorkspacePayload | AudiobookWorkspacePayload | NovelWorkspacePayload;
+type VideobookWorkspacePayload = StoredVideobookWorkspace;
+type WorkspacePayload = BoardWorkspacePayload | AudiobookWorkspacePayload | NovelWorkspacePayload | VideobookWorkspacePayload;
 
 type WorkspacesResponse = {
   activeWorkspaceId: string | null;
@@ -353,6 +356,15 @@ function StudioApp() {
         id: activeWorkspace.id,
         name: activeWorkspace.name,
         novelProject: activeWorkspace.novelProject
+      });
+    }
+    if (activeWorkspace.type === "videobook") {
+      return JSON.stringify({
+        id: activeWorkspace.id,
+        name: activeWorkspace.name,
+        scenes: activeWorkspace.scenes,
+        characters: activeWorkspace.characters,
+        status: activeWorkspace.status
       });
     }
     if (activeWorkspace.type === "audiobook") {
@@ -790,6 +802,13 @@ function StudioApp() {
     });
   }
 
+  function patchVideobook(patch: Partial<VideobookWorkspacePayload>) {
+    setActiveWorkspace((workspace) => {
+      if (!workspace || workspace.type !== "videobook") return workspace;
+      return { ...workspace, ...patch } as VideobookWorkspacePayload;
+    });
+  }
+
   async function addAudiobookChapter(data: { title: string; novelText: string; characterHints: string }) {
     if (!activeWorkspace || activeWorkspace.type !== "audiobook") throw new Error("工作区状态异常");
     const workspaceId = activeWorkspace.id;
@@ -1208,6 +1227,14 @@ function StudioApp() {
           name: activeWorkspace.name,
           novelProject: activeWorkspace.novelProject
         };
+      } else if (activeWorkspace.type === "videobook") {
+        body = {
+          name: activeWorkspace.name,
+          scenes: activeWorkspace.scenes,
+          characters: activeWorkspace.characters,
+          status: activeWorkspace.status,
+          baseUpdatedAt: activeWorkspace.updatedAt
+        };
       } else if (activeWorkspace.type === "audiobook") {
         // 保存时剥离 base64 音频数据（已在服务端持久化，无需重复发送，避免请求体过大）
         const stripAudio = (product: Record<string, unknown>) => {
@@ -1257,6 +1284,9 @@ function StudioApp() {
       setActiveWorkspace((current) => {
         if (!current || current.id !== saved.id) return current;
         if (current.type === "audiobook" && saved.type === "audiobook") {
+          return saved;
+        }
+        if (current.type === "videobook" && saved.type === "videobook") {
           return saved;
         }
         // 小说类型：合并当前未保存的编辑到服务端响应中，避免保存期间的用户编辑丢失
@@ -2090,14 +2120,17 @@ function StudioApp() {
                       <strong>
                         {workspace.type === "audiobook" ? <BookOpen size={14} style={{ marginRight: 6, verticalAlign: "middle" }} /> : null}
                         {workspace.type === "novel" ? <BookPlus size={14} style={{ marginRight: 6, verticalAlign: "middle" }} /> : null}
+                        {workspace.type === "videobook" ? <Video size={14} style={{ marginRight: 6, verticalAlign: "middle" }} /> : null}
                         {workspace.name}
                       </strong>
                       <span>
                         {workspace.type === "novel"
                           ? `${workspace.characterCount ?? 0} 角色 / ${workspace.chapterCount ?? 0} 章`
-                          : workspace.type === "audiobook"
-                            ? `${workspace.characterCount ?? 0} 角色 / ${workspace.segmentCount ?? 0} 段落`
-                            : `${workspace.nodeCount ?? 0} 节点 / ${workspace.edgeCount ?? 0} 连线`}
+                          : workspace.type === "videobook"
+                            ? `漫剧`
+                            : workspace.type === "audiobook"
+                              ? `${workspace.characterCount ?? 0} 角色 / ${workspace.segmentCount ?? 0} 段落`
+                              : `${workspace.nodeCount ?? 0} 节点 / ${workspace.edgeCount ?? 0} 连线`}
                       </span>
                     </button>
                     {workspace.id === activeWorkspace?.id && activeWorkspace.type === "board" && activeWorkspace.stashItems.length > 0 ? (
@@ -2166,6 +2199,12 @@ function StudioApp() {
                 window.alert(`导出失败：${err instanceof Error ? err.message : String(err)}`);
               }
             }}
+          />
+        ) : activeWorkspace?.type === "videobook" ? (
+          <VideobookConsole
+            workspace={activeWorkspace}
+            onPatch={patchVideobook}
+            onSave={saveWorkspace}
           />
         ) : activeWorkspace?.type === "audiobook" ? (
           <AudiobookConsole
