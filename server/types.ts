@@ -178,117 +178,26 @@ export type StoredBoardWorkspace = {
 };
 
 // ====== 小说类型 ======
-// 与 src/types/novel.ts 保持一致（后者是规范版本）
+// 从 src/types/novel 导入（规范版本）
 
-export type CharacterVoiceConfig = {
-  mode: "design" | "clone";
-  voiceDescription?: string;
-  referenceAudio?: string;
-  referenceAudioFileName?: string;
-  referenceAudioMimeType?: string;
-  voiceSample?: string;
-  defaultStyle?: string;
-  defaultTags?: string[];
-};
+import type {
+  CharacterVoiceConfig,
+  NarratorStyle,
+  NovelCharacter,
+  NovelSegment,
+  NovelChapter,
+  NovelProject,
+  StoredNovelWorkspace,
+} from "../src/types/novel";
 
-export type NovelCharacter = {
-  id: string;
-  name: string;
-  gender: string;
-  age: string;
-  role: string;
-  personality: string;
-  background: string;
-  relationships: string;
-  appearance: string;
-  distinctiveFeatures: string;
-  occupation: string;
-  motivation: string;
-  strengths: string;
-  weaknesses: string;
-  characterArc: string;
-  factionId?: string;
-  homeLocationId?: string;
-  currentLocationId?: string;
-  birthInfo?: { date?: { year: number; month?: number; day?: number }; calculationType: "manual" | "auto"; currentAge?: string; storyCurrentDate?: { year: number; month?: number; day?: number; display?: string; isFictional?: boolean } };
-  ruleSystemLevel?: { systemId: string; levelName: string };
-  birthDate?: { year: number; month?: number; day?: number; display?: string; isFictional?: boolean };
-  voiceConfig?: CharacterVoiceConfig;
-};
-
-export type NovelSegment = {
-  id: string;
-  type: "narration" | "dialogue";
-  speaker: string;
-  characterId?: string;
-  text: string;
-  emotion?: string;
-  style?: string;
-  tags?: string[];
-  chapterId: string;
-  order: number;
-  sceneDescription?: string;
-  locationId?: string;
-  cameraDirection?: string;
-};
-
-export type NovelChapter = {
-  id: string;
-  title: string;
-  summary: string;
-  content: string;
-  contentSummary?: string;
-  order: number;
-  segments?: NovelSegment[];
-  mainLocationId?: string;
-  involvedFactionIds?: string[];
-  timelineEventId?: string;
-  storyDate?: { year: number; month?: number; day?: number; display?: string; isFictional?: boolean };
-  history?: Array<{ id: string; chapterId: string; timestamp: number; prompt: string; generatedContent: string; modelConfig: { modelName: string; provider: string }; tokens?: { prompt: number; completion: number; total: number } }>;
-};
-
-export type NarratorStyle = {
-  mode: "design" | "clone";
-  voiceDescription?: string;
-  referenceAudio?: string;
-  referenceAudioFileName?: string;
-  referenceAudioMimeType?: string;
-  voiceSample?: string;
-  defaultStyle?: string;
-  defaultTags?: string[];
-};
-
-export type NovelProject = {
-  id: string;
-  title: string;
-  type: "novel";
-  inspiration: string;
-  intro: string;
-  characters: NovelCharacter[];
-  outline: string;
-  chapters: NovelChapter[];
-  narratorStyle?: NarratorStyle;
-  segments?: NovelSegment[];
-  virtualChapters?: NovelChapter[];
-  knowledge?: Array<{ id: string; name: string; content: string; type: string; size: number; addedAt: number; category: string }>;
-  worldView?: unknown;
-  locations?: Array<{ id: string; name: string; type: string; description: string }>;
-  factions?: Array<{ id: string; name: string; type: string; description: string }>;
-  timeline?: unknown;
-  ruleSystems?: unknown[];
-  worldGenre?: string;
-  worldSelectedModules?: string[];
-  createdAt: string;
-  updatedAt: string;
-};
-
-export type StoredNovelWorkspace = {
-  id: string;
-  type: "novel";
-  name: string;
-  createdAt: string;
-  updatedAt: string;
-  novelProject: NovelProject;
+export type {
+  CharacterVoiceConfig,
+  NarratorStyle,
+  NovelCharacter,
+  NovelSegment,
+  NovelChapter,
+  NovelProject,
+  StoredNovelWorkspace,
 };
 
 // ====== Videobook 类型（未来） ======

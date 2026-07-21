@@ -6,6 +6,7 @@ import type {
   StoredBoardWorkspace, StoredAudiobookWorkspace, StoredNovelWorkspace,
   NovelCharacter, NovelSegment, NovelChapter, NarratorStyle,
   StoredWorkspace, WorkspaceStore, WorkspaceIndexItem, WorkspaceIndex, LlmSettings,
+  NovelProject,
 } from "../types.js";
 import { writeJsonFile, delay, createId, normalizeWorkspaceName } from "./fs.js";
 
@@ -218,6 +219,8 @@ export function normalizeStoredWorkspace(raw: Record<string, unknown>): StoredWo
       characters: Array.isArray(np.characters) ? np.characters as NovelCharacter[] : [],
       outline: String(np.outline || ""),
       chapters: Array.isArray(np.chapters) ? np.chapters as NovelChapter[] : [],
+      virtualChapters: Array.isArray(np.virtualChapters) ? np.virtualChapters as NovelChapter[] : [],
+      knowledge: Array.isArray(np.knowledge) ? np.knowledge as NovelProject['knowledge'] : [],
       narratorStyle: np.narratorStyle as NarratorStyle | undefined,
       segments: Array.isArray(np.segments) ? np.segments as NovelSegment[] : undefined,
       createdAt: String(np.createdAt || raw.createdAt || now),
