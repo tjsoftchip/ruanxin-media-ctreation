@@ -12,6 +12,7 @@ import {
   Search,
   BookOpen,
   Mic,
+  Video,
 } from "lucide-react";
 import type {
   PromptTemplate,
@@ -21,6 +22,7 @@ import {
   PROMPT_CATEGORY_LABELS,
   NOVEL_PROMPT_CATEGORIES,
   AUDIOBOOK_PROMPT_CATEGORIES,
+  VIDEOBOOK_PROMPT_CATEGORIES,
   PROMPT_CATEGORY_VARIABLES,
 } from "../types/novel";
 import { DEFAULT_TEMPLATES } from "./novel/SharedComponents";
@@ -32,7 +34,7 @@ interface PromptManagerProps {
   onChange: (prompts: PromptTemplate[]) => void;
 }
 
-type FilterMode = "all" | "novel" | "audiobook";
+type FilterMode = "all" | "novel" | "audiobook" | "videobook";
 
 // ==================== 工具函数 ====================
 
@@ -71,7 +73,9 @@ export function PromptManager({ prompts, onChange }: PromptManagerProps) {
         ? NOVEL_PROMPT_CATEGORIES
         : filterMode === "audiobook"
           ? AUDIOBOOK_PROMPT_CATEGORIES
-          : [...NOVEL_PROMPT_CATEGORIES, ...AUDIOBOOK_PROMPT_CATEGORIES];
+          : filterMode === "videobook"
+            ? VIDEOBOOK_PROMPT_CATEGORIES
+            : [...NOVEL_PROMPT_CATEGORIES, ...AUDIOBOOK_PROMPT_CATEGORIES, ...VIDEOBOOK_PROMPT_CATEGORIES];
 
     const groups: Record<string, PromptTemplate[]> = {};
     for (const cat of categories) {
@@ -184,6 +188,7 @@ export function PromptManager({ prompts, onChange }: PromptManagerProps) {
               { key: "all", label: "全部", icon: null },
               { key: "novel", label: "小说", icon: BookOpen },
               { key: "audiobook", label: "有声书", icon: Mic },
+              { key: "videobook", label: "漫剧", icon: Video },
             ] as const
           ).map(({ key, label, icon: Icon }) => (
             <button
@@ -565,7 +570,7 @@ export function PromptManager({ prompts, onChange }: PromptManagerProps) {
                                   outline: "none",
                                 }}
                               >
-                                {[...NOVEL_PROMPT_CATEGORIES, ...AUDIOBOOK_PROMPT_CATEGORIES].map(
+                                {[...NOVEL_PROMPT_CATEGORIES, ...AUDIOBOOK_PROMPT_CATEGORIES, ...VIDEOBOOK_PROMPT_CATEGORIES].map(
                                   (cat) => (
                                     <option key={cat} value={cat}>
                                       {PROMPT_CATEGORY_LABELS[cat]}

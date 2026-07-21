@@ -605,4 +605,87 @@ JSON 结构必须是：
 
 用户原文：{voiceDescription}`,
   },
+  // ==================== 漫剧默认模板 ====================
+  {
+    id: "tpl-vb-scene-split",
+    category: "videobook-scene-split",
+    name: "标准场景拆分",
+    content: `你是一位专业的漫剧导演。请根据小说内容，将其拆分为一系列适合制作漫剧的场景。
+
+每个场景需要包含：
+- title：场景标题（10字以内）
+- scenePrompt：场景描述（30-80字），描述画面内容、角色位置、镜头运动
+- cameraDirection：镜头方向（如"中景""近景""全景""从右至左"）
+
+要求：
+1. 按叙事节奏拆分，每个场景应包含完整的情节节拍
+2. 场景描述要可视化，适合AI生图
+3. 识别并列出所有出场角色
+
+只输出严格JSON，不要Markdown，不要解释。
+JSON结构：{"scenes":[{"title":"string","scenePrompt":"string","cameraDirection":"string","characterIds":["string"]}]}
+
+小说内容：
+{novelText}
+角色列表：
+{characterList}`,
+  },
+  {
+    id: "tpl-vb-scene-description",
+    category: "videobook-scene-description",
+    name: "标准场景描述优化",
+    content: `你是专业的漫剧场景描述师。请优化以下场景描述，使其更适合AI图像生成模型。
+
+要求：
+1. 补充视觉细节：光影、色调、构图、氛围
+2. 明确角色表情和肢体语言
+3. 描述背景环境
+4. 保持原意，不改变核心内容
+5. 控制在50-100字，简洁有画面感
+
+只输出优化后的场景描述，不要Markdown，不要解释。
+
+原文：{scenePrompt}
+说话人：{speaker}
+情感：{emotion}
+地点：{location}
+镜头方向：{cameraDirection}`,
+  },
+  {
+    id: "tpl-vb-t2i-prompt",
+    category: "videobook-t2i-prompt",
+    name: "标准生图提示词",
+    content: `你是一位专业的AI绘画提示词工程师。请将场景描述转化为高质量的文生图（T2I）提示词。
+
+要求：
+1. 以英文输出，使用逗号分隔的关键词风格
+2. 包含：画面主体、环境、光影、色调、构图、风格关键词
+3. 加入质感和美术风格描述
+4. 如果提供了角色描述，在提示词中准确描述角色外貌
+5. 不含负面提示词
+6. 控制在50-120词
+
+只输出提示词，不要Markdown，不要解释。
+
+场景描述：{scenePrompt}
+角色描述：{characterDescription}`,
+  },
+  {
+    id: "tpl-vb-i2v-prompt",
+    category: "videobook-i2v-prompt",
+    name: "标准生视频提示词",
+    content: `你是一位专业的AI视频生成提示词工程师。请将场景描述转化为适合图生视频（I2V）的运动提示词。
+
+要求：
+1. 以英文输出
+2. 描述画面中应该发生的运动：角色动作、镜头运动、环境变化
+3. 包含运动速度和节奏描述
+4. 保持与场景图像一致的角色位置和构图
+5. 控制在20-60词
+
+只输出提示词，不要Markdown，不要解释。
+
+场景描述：{scenePrompt}
+运动描述：{motionDescription}`,
+  },
 ];
