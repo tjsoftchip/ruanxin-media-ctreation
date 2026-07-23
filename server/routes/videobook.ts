@@ -1,6 +1,6 @@
 import type { Express, NextFunction } from "express";
 import path from "node:path";
-import { addWorkspaceToIndex, readSingleWorkspace, workspacesDir, dataDir, writeSingleWorkspaceAndUpdateIndex, normalizeStoredWorkspace } from "../services/storage.js";
+import { addWorkspaceToIndex, readSingleWorkspace, workspacesDir, dataDir, writeSingleWorkspaceAndUpdateIndex, normalizeStoredWorkspace, readStoredSettings } from "../services/storage.js";
 import { createId } from "../services/fs.js";
 import { resolveWorkspaceAudioUrls } from "../services/audio.js";
 import type { VideobookScene, VideobookCharacter, VideobookEpisode, VideobookAudioSource, StoredVideobookWorkspace, NovelProject, StoredWorkspace, NovelCharacter } from "../types.js";
@@ -92,6 +92,7 @@ export function registerVideobookRoutes(app: Express): void {
       const name = String(req.body?.name || "").trim() || `新漫剧 ${new Date().toLocaleString("zh-CN", { hour12: false })}`;
       const defaultAudioSrc: VideobookAudioSource = req.body?.defaultAudioSource === "video-embedded" || req.body?.defaultAudioSource === "none"
         ? req.body.defaultAudioSource : "tts";
+      const settings = await readStoredSettings();
       const workspace: StoredVideobookWorkspace = {
         id: createId("videobook"),
         type: "videobook",
@@ -101,7 +102,7 @@ export function registerVideobookRoutes(app: Express): void {
         scenes: [],
         characters: [],
         defaultAudioSource: defaultAudioSrc,
-        comfyuiUrl: "http://127.0.0.1:8188",
+        comfyuiUrl: settings.comfyui?.url || "http://127.0.0.1:8188",
         status: "scenes",
         createdAt: now,
         updatedAt: now,

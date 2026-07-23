@@ -322,7 +322,7 @@ function StudioApp() {
   const [topbarCollapsed, setTopbarCollapsed] = useState(false);
   const [showDefaultKeyWarning, setShowDefaultKeyWarning] = useState(true);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<"tts" | "llm" | "prompts">("tts");
+  const [settingsTab, setSettingsTab] = useState<"tts" | "llm" | "prompts" | "comfyui">("tts");
   const [customPrompts, setCustomPrompts] = useState<PromptTemplate[]>(() => {
     try {
       const stored = localStorage.getItem("mimo-custom-prompts");
@@ -335,6 +335,8 @@ function StudioApp() {
   const [availableModels, setAvailableModels] = useState<string[]>([]);
   const [modelsLoading, setModelsLoading] = useState(false);
   const [modelsError, setModelsError] = useState<string | null>(null);
+  const [comfyuiUrl, setComfyuiUrl] = useState("http://127.0.0.1:8188");
+  const [comfyuiUrlInput, setComfyuiUrlInput] = useState("http://127.0.0.1:8188");
   const [ttsProviderName, setTtsProviderName] = useState<string>(() => localStorage.getItem(TTS_PROVIDER_STORAGE_KEY) || "mimo");
   const [ttsProviderBaseUrl, setTtsProviderBaseUrl] = useState("");
   const [ttsProviderModel, setTtsProviderModel] = useState("");
@@ -561,6 +563,15 @@ function StudioApp() {
       } catch (e) {
         console.warn("[settings] failed to load prompts", e);
       }
+
+      try {
+        const comfyuiRes = await fetch("/api/comfyui/settings");
+        if (comfyuiRes.ok) {
+          const comfyuiData = await comfyuiRes.json();
+          setComfyuiUrl(comfyuiData.url || "http://127.0.0.1:8188");
+          setComfyuiUrlInput(comfyuiData.url || "http://127.0.0.1:8188");
+        }
+      } catch { /* ignore */ }
     } catch (error) {
       console.warn("[settings] failed to load API settings", error);
       if (!localStorage.getItem(API_KEY_STORAGE_KEY)) {
@@ -649,6 +660,7 @@ function StudioApp() {
     void persistApiSettings(trimmedKey, trimmedEndpoint || DEFAULT_API_ENDPOINT);
     void saveLlmSettings();
     void saveTtsProviderSettings();
+    void saveComfyuiSettings();
     closeApiKeyModal();
     void loadStatus();
   }
@@ -681,6 +693,18 @@ function StudioApp() {
       });
     } catch (error) {
       console.warn("[settings] failed to persist TTS provider settings", error);
+    }
+  }
+
+  async function saveComfyuiSettings() {
+    try {
+      await fetch("/api/comfyui/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: comfyuiUrlInput }),
+      });
+    } catch (error) {
+      console.warn("[settings] failed to persist ComfyUI settings", error);
     }
   }
 
@@ -1748,6 +1772,13 @@ function StudioApp() {
                 <FileText size={14} />
                 提示词管理
               </button>
+              <button
+                type="button"
+                className={`settings-tab ${settingsTab === "comfyui" ? "active" : ""}`}
+                onClick={() => setSettingsTab("comfyui")}
+              >
+                ComfyUI
+              </button>
             </div>
             <div className="api-key-modal-body" style={settingsTab === "prompts" ? { overflow: "auto", maxHeight: "calc(100vh - 200px)" } : undefined}>
               {settingsTab === "prompts" ? (
@@ -1755,6 +1786,34 @@ function StudioApp() {
                   prompts={customPrompts}
                   onChange={handleCustomPromptsChange}
                 />
+              ) : settingsTab === "comfyui" ? (
+                <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                  <div className="form-group">
+                    <label>ComfyUI 地址</label>
+                    <input
+                      type="text" className="modal-input"
+                      placeholder="http://127.0.0.1:8188"
+                      value={comfyuiUrlInput}
+                      onChange={(e) => setComfyuiUrlInput(e.target.value)}
+                    />
+                  </div>
+                  <button type="button" className="action-btn" onClick={async () => {
+                    try {
+                      const res = await fetch("/api/comfyui/check", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ url: comfyuiUrlInput }),
+                      });
+                      const data = await res.json();
+                      alert(data.alive ? "连接成功" : "连接失败");
+                    } catch { alert("连接失败"); }
+                  }}>
+                    测试连接
+                  </button>
+                  <p style={{ fontSize: 11, color: "#888" }}>
+                    保存后新建漫剧工作区将默认使用此地址。已有工作区需在各工作区中单独修改。
+                  </p>
+                </div>
               ) : settingsTab === "tts" ? (
                 <>
 				<label className="api-key-modal-label">TTS 提供商</label>

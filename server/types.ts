@@ -81,6 +81,7 @@ export type StoredSettings = {
     model?: string;
     apiKey?: string;
   };
+  comfyui?: { url: string };
 };
 
 // ====== 有声书类型 ======

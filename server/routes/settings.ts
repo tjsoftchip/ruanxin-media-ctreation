@@ -122,4 +122,24 @@ export function registerSettingsRoutes(app: Express): void {
       next(error);
     }
   });
+
+  app.get("/api/comfyui/settings", async (_req, res, next) => {
+    try {
+      const stored = await readStoredSettings();
+      res.json(stored.comfyui ?? { url: "http://127.0.0.1:8188" });
+    } catch (error) { next(error); }
+  });
+
+  app.put("/api/comfyui/settings", async (req, res, next) => {
+    try {
+      const stored = await readStoredSettings();
+      const url = typeof req.body?.url === "string" && req.body.url.trim()
+        ? req.body.url.trim() : "http://127.0.0.1:8188";
+      const merged: StoredSettings = { ...stored, comfyui: { url } };
+      await mkdir(dataDir, { recursive: true });
+      const { writeJsonFile } = await import("../services/fs.js");
+      await writeJsonFile(settingsFilePath, merged);
+      res.json({ url });
+    } catch (error) { next(error); }
+  });
 }
