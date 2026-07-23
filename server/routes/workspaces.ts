@@ -8,7 +8,7 @@ import { createId, normalizeWorkspaceName } from "../services/fs.js";
 import { getLlmConfig, buildLlmHeaders, buildLlmPayload } from "../services/llm.js";
 import { getCustomPrompt } from "./prompts.js";
 import { parseJson, extractMessageContent, resolveVoiceMimeType, maxAudioBytes } from "../util.js";
-import type { StoredWorkspace, StoredAudiobookWorkspace, StoredBoardWorkspace, WorkspaceIndex, SmartWorkspacePlan, SmartWorkspaceSegment, MimoChatPayload, AudiobookCharacter } from "../types.js";
+import type { StoredWorkspace, StoredAudiobookWorkspace, StoredBoardWorkspace, StoredVideobookWorkspace, WorkspaceIndex, SmartWorkspacePlan, SmartWorkspaceSegment, MimoChatPayload, AudiobookCharacter, VideobookScene, VideobookCharacter, VideobookEpisode, VideobookAudioSource } from "../types.js";
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -518,7 +518,17 @@ export function registerWorkspacesRoutes(app: Express): void {
           const now2 = new Date().toISOString();
           const np = current.novelProject;
           if (req.body?.novelProject) {
-            const patch = req.body.novelProject;
+            const patch = req.body.novelProject as Record<string, unknown>;
+            // Defense: prevent overwriting non-empty data with empty arrays
+            if (Array.isArray(patch.characters) && patch.characters.length === 0 && np.characters.length > 0) {
+              delete patch.characters;
+            }
+            if (Array.isArray(patch.chapters) && patch.chapters.length === 0 && np.chapters.length > 0) {
+              delete patch.chapters;
+            }
+            if (Array.isArray(patch.virtualChapters) && patch.virtualChapters.length === 0 && np.virtualChapters.length > 0) {
+              delete patch.virtualChapters;
+            }
             Object.assign(np, patch);
             np.updatedAt = now2;
           }
@@ -575,22 +585,41 @@ export function registerWorkspacesRoutes(app: Express): void {
           };
         }
 
-        if (current.type === "board") {
+        if (current.type === "videobook") {
+          const c = current as unknown as StoredVideobookWorkspace;
           return {
-            ...current,
-            name: normalizeWorkspaceName(req.body?.name ?? current.name),
+            ...c,
+            name: normalizeWorkspaceName(req.body?.name ?? c.name),
             updatedAt: now,
-            nodes: Array.isArray(req.body?.nodes) ? req.body.nodes : current.nodes,
-            edges: Array.isArray(req.body?.edges) ? req.body.edges : current.edges,
-            stashItems: Array.isArray(req.body?.stashItems) ? current.stashItems : current.stashItems,
-            viewport: req.body?.viewport ?? current.viewport
+            scenes: Array.isArray(req.body?.scenes) ? req.body.scenes as VideobookScene[] : c.scenes,
+            characters: Array.isArray(req.body?.characters) ? req.body.characters as VideobookCharacter[] : c.characters,
+            episodes: Array.isArray(req.body?.episodes) ? req.body.episodes as VideobookEpisode[] : c.episodes,
+            defaultAudioSource: req.body?.defaultAudioSource ?? c.defaultAudioSource,
+            status: req.body?.status ?? c.status,
+            episodeCount: req.body?.episodeCount ?? c.episodeCount,
+            currentEpisode: req.body?.currentEpisode ?? c.currentEpisode,
+            generationMode: req.body?.generationMode ?? c.generationMode,
           };
         }
 
+        if (current.type === "board") {
+          const b = current as unknown as StoredBoardWorkspace;
+          return {
+            ...b,
+            name: normalizeWorkspaceName(req.body?.name ?? b.name),
+            updatedAt: now,
+            nodes: Array.isArray(req.body?.nodes) ? req.body.nodes : b.nodes,
+            edges: Array.isArray(req.body?.edges) ? req.body.edges : b.edges,
+            stashItems: Array.isArray(req.body?.stashItems) ? b.stashItems : b.stashItems,
+            viewport: req.body?.viewport ?? b.viewport
+          };
+        }
+
+        const fallback = current as unknown as StoredWorkspace;
         return {
-          ...current,
-          name: normalizeWorkspaceName(req.body?.name ?? current.name),
-          updatedAt: now
+          ...fallback,
+          name: normalizeWorkspaceName(req.body?.name ?? fallback.name),
+          updatedAt: now,
         };
       });
       res.json(updated);

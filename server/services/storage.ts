@@ -6,7 +6,7 @@ import type {
   StoredBoardWorkspace, StoredAudiobookWorkspace, StoredNovelWorkspace,
   NovelCharacter, NovelSegment, NovelChapter, NarratorStyle,
   StoredWorkspace, WorkspaceStore, WorkspaceIndexItem, WorkspaceIndex, LlmSettings,
-  NovelProject, VideobookScene, VideobookCharacter, StoredVideobookWorkspace,
+  NovelProject, VideobookScene, VideobookCharacter, VideobookShot, VideobookEpisode, VideobookCostume, VideobookAudioSource, VideobookStatus, StoredVideobookWorkspace,
 } from "../types.js";
 import { writeJsonFile, delay, createId, normalizeWorkspaceName } from "./fs.js";
 
@@ -272,19 +272,84 @@ export function normalizeStoredWorkspace(raw: Record<string, unknown>): StoredWo
     };
   }
 
+function normalizeVideobookScene(s: Partial<VideobookScene>): VideobookScene {
+  return {
+    id: s.id || `scene-${Date.now().toString(36)}`,
+    order: typeof s.order === "number" ? s.order : 0,
+    title: s.title || "",
+    scenePrompt: s.scenePrompt || "",
+    novelText: s.novelText || undefined,
+    cameraDirection: s.cameraDirection || undefined,
+    characterIds: Array.isArray(s.characterIds) ? s.characterIds : [],
+    characterEntries: Array.isArray(s.characterEntries) ? s.characterEntries : undefined,
+    imagePrompt: s.imagePrompt || undefined,
+    videoPrompt: s.videoPrompt || undefined,
+    imageStatus: (s.imageStatus as VideobookScene["imageStatus"]) || "pending",
+    imageUrl: s.imageUrl || null,
+    imageSource: s.imageSource || null,
+    firstFrameUrl: s.firstFrameUrl || undefined,
+    lastFrameUrl: s.lastFrameUrl || undefined,
+    videoStatus: (s.videoStatus as VideobookScene["videoStatus"]) || "pending",
+    videoUrl: s.videoUrl || null,
+    videoDuration: typeof s.videoDuration === "number" ? s.videoDuration : undefined,
+    audioSource: s.audioSource || undefined,
+    audioStatus: (s.audioStatus as VideobookScene["audioStatus"]) || "pending",
+    audioUrl: s.audioUrl || null,
+    audioDuration: typeof s.audioDuration === "number" ? s.audioDuration : undefined,
+    panelLayout: s.panelLayout || undefined,
+    transition: s.transition || undefined,
+    shots: Array.isArray(s.shots) ? s.shots as VideobookShot[] : undefined,
+    isStale: s.isStale || undefined,
+  };
+}
+
+function normalizeVideobookCharacter(c: Partial<VideobookCharacter>): VideobookCharacter {
+  return {
+    id: c.id || "",
+    name: c.name || "",
+    imageUrl: c.imageUrl || undefined,
+    imagePrompt: c.imagePrompt || undefined,
+    description: c.description || undefined,
+    visualHint: c.visualHint || undefined,
+    referenceImageHistory: Array.isArray(c.referenceImageHistory) ? c.referenceImageHistory : undefined,
+    voiceSource: c.voiceSource || undefined,
+    voiceDescription: c.voiceDescription || undefined,
+    referenceAudioUrl: c.referenceAudioUrl || undefined,
+    voiceSampleUrl: c.voiceSampleUrl || undefined,
+    voiceStatus: c.voiceStatus || undefined,
+    costumes: Array.isArray(c.costumes) ? c.costumes as VideobookCostume[] : undefined,
+    isStale: c.isStale || undefined,
+  };
+}
+
   if (type === "videobook") {
     const now = new Date().toISOString();
+    const scenes: VideobookScene[] = Array.isArray(raw.scenes)
+      ? (raw.scenes as VideobookScene[]).map((s) => normalizeVideobookScene(s))
+      : [];
+    const characters: VideobookCharacter[] = Array.isArray(raw.characters)
+      ? (raw.characters as VideobookCharacter[]).map((c) => normalizeVideobookCharacter(c))
+      : [];
+    const oldAudioSource = raw.audioSource as string;
+    let defaultAudioSource: VideobookAudioSource = "tts";
+    if (oldAudioSource === "comfyui") defaultAudioSource = "video-embedded";
+    else if (oldAudioSource === "none") defaultAudioSource = "none";
+    else if (oldAudioSource === "video-embedded" || oldAudioSource === "tts") defaultAudioSource = oldAudioSource as VideobookAudioSource;
     return {
       id: String(raw.id || createId("videobook")),
       type: "videobook",
       name: String(raw.name || "未命名漫剧"),
       sourceType: (raw.sourceType as StoredVideobookWorkspace["sourceType"]) || null,
       sourceWorkspaceId: typeof raw.sourceWorkspaceId === "string" ? raw.sourceWorkspaceId : null,
-      scenes: Array.isArray(raw.scenes) ? raw.scenes as VideobookScene[] : [],
-      characters: Array.isArray(raw.characters) ? raw.characters as VideobookCharacter[] : [],
-      audioSource: (raw.audioSource as StoredVideobookWorkspace["audioSource"]) || "mimo-tts",
+      scenes,
+      characters,
+      episodes: Array.isArray(raw.episodes) ? raw.episodes as VideobookEpisode[] : undefined,
+      defaultAudioSource,
       comfyuiUrl: typeof raw.comfyuiUrl === "string" ? raw.comfyuiUrl : "http://127.0.0.1:8188",
-      status: (raw.status as StoredVideobookWorkspace["status"]) || "scenes",
+      status: (raw.status as VideobookStatus) || "scenes",
+      episodeCount: typeof raw.episodeCount === "number" ? raw.episodeCount : undefined,
+      currentEpisode: typeof raw.currentEpisode === "number" ? raw.currentEpisode : undefined,
+      generationMode: (raw.generationMode as "keyframe" | "reference") || undefined,
       createdAt: String(raw.createdAt || now),
       updatedAt: String(raw.updatedAt || now),
     };
@@ -333,6 +398,7 @@ export function buildWorkspaceIndexItem(workspace: StoredWorkspace): WorkspaceIn
       ...base,
       characterCount: workspace.characters.length,
       sceneCount: workspace.scenes.length,
+      chapterCount: workspace.episodes?.length || workspace.episodeCount,
       phase: workspace.status
     };
   }

@@ -4,7 +4,7 @@ import path from "node:path";
 import { addWorkspaceToIndex, readSingleWorkspace, workspacesDir, writeSingleWorkspaceAndUpdateIndex, normalizeStoredWorkspace, syncAudiobookWorkspaceFromChapter } from "../services/storage.js";
 import { saveAudioToFile, resolveWorkspaceAudioUrls } from "../services/audio.js";
 import { createId } from "../services/fs.js";
-import type { NovelChapter, NovelCharacter, NovelProject, NovelSegment, StoredNovelWorkspace, StoredAudiobookWorkspace, WorkspaceIndex, StoredWorkspace, AudiobookChapter, AudiobookCharacter, AudiobookSegment } from "../types.js";
+import type { NovelChapter, NovelCharacter, NovelProject, NovelSegment, StoredNovelWorkspace, StoredAudiobookWorkspace, WorkspaceIndex, StoredWorkspace, AudiobookChapter, AudiobookCharacter, AudiobookSegment, StoredVideobookWorkspace, VideobookScene, VideobookCharacter, VideobookEpisode, VideobookCostume, VideobookAudioSource } from "../types.js";
 
 function parseNovelSegments(text: string, characters: NovelCharacter[], chapterId: string): NovelSegment[] {
   const lines = text.split("\n").filter((line) => line.trim());
@@ -548,6 +548,148 @@ export function registerNovelRoutes(app: Express): void {
           mode: "new" as const
         }
       });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // ====== 导出到漫剧 ======
+
+  app.post("/api/novel/:id/export-videobook", async (req, res, next) => {
+    try {
+      const novelWs = await readSingleWorkspace(req.params.id);
+      if (novelWs.type !== "novel") { res.status(400).json({ error: "源工作区不是小说类型。" }); return; }
+      const np = novelWs.novelProject;
+      const now = new Date().toISOString();
+
+      const videobookId = createId("videobook");
+      const sceneAudioSrc: VideobookAudioSource = "tts";
+
+      const chars: VideobookCharacter[] = np.characters.map((c: NovelCharacter) => ({
+        id: c.id,
+        name: c.name,
+        imageUrl: c.referenceImage || undefined,
+        description: c.appearance || c.personality,
+        visualHint: c.distinctiveFeatures || undefined,
+        voiceSource: c.voiceConfig?.mode === "clone" ? "clone" : c.voiceConfig?.mode === "design" ? "design" : undefined,
+        voiceDescription: c.voiceConfig?.voiceDescription || undefined,
+        referenceAudioUrl: c.voiceConfig?.referenceAudio || undefined,
+        costumes: (c.costumes ?? []).map((co) => ({
+          id: co.id,
+          name: co.name,
+          description: co.description,
+          referenceImage: co.referenceImage || undefined,
+          imageStatus: co.imageStatus,
+        })),
+        isStale: false,
+      }));
+
+      let sceneIndex = 0;
+      const scenes: VideobookScene[] = [];
+      const episodes: VideobookEpisode[] = [];
+
+      const storyboards = np.storyboards ?? [];
+
+      for (const ch of np.chapters) {
+        const episodeId = `ep-${ch.id}`;
+        const episodeSceneIds: string[] = [];
+        const sb = storyboards.find((s) => s.chapterId === ch.id);
+
+        if (sb && sb.scenes.length > 0) {
+          for (const sbScene of sb.scenes) {
+            const sceneId = `scene-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+            episodeSceneIds.push(sceneId);
+
+            const characterEntries = sbScene.characterEntries.map((e) => ({
+              characterId: e.characterId,
+              costumeId: e.costumeId || undefined,
+            }));
+
+            const imagePrompt = sbScene.description
+              ? `Scene: ${sbScene.title}. ${sbScene.description}`
+              : undefined;
+
+            scenes.push({
+              id: sceneId,
+              order: sceneIndex++,
+              episodeId,
+              title: sbScene.title || `${ch.title} - 场景 ${episodeSceneIds.length}`,
+              scenePrompt: sbScene.description || "",
+              novelText: sbScene.description || "",
+              characterIds: characterEntries.map((e) => e.characterId),
+              characterEntries,
+              imagePrompt,
+              imageStatus: "pending",
+              imageUrl: null,
+              imageSource: null,
+              videoStatus: "pending",
+              videoUrl: null,
+              audioSource: sceneAudioSrc,
+              audioStatus: sceneAudioSrc === "tts" ? "pending" : "skipped",
+              audioUrl: null,
+              transition: "cut",
+              shots: undefined,
+            });
+          }
+        } else {
+          const chapterText = ch.content;
+          const paragraphs = chapterText.split("\n").filter((l) => l.trim());
+          for (const p of paragraphs) {
+            const sceneId = `scene-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+            episodeSceneIds.push(sceneId);
+            scenes.push({
+              id: sceneId,
+              order: sceneIndex++,
+              episodeId,
+              title: `${ch.title} - 场景 ${episodeSceneIds.length}`,
+              scenePrompt: p.trim(),
+              novelText: p.trim(),
+              characterIds: chars.map((c) => c.id),
+              characterEntries: chars.map((c) => ({ characterId: c.id })),
+              imageStatus: "pending",
+              imageUrl: null,
+              imageSource: null,
+              videoStatus: "pending",
+              videoUrl: null,
+              audioSource: sceneAudioSrc,
+              audioStatus: sceneAudioSrc === "tts" ? "pending" : "skipped",
+              audioUrl: null,
+              transition: "cut",
+              shots: undefined,
+            });
+          }
+        }
+
+        episodes.push({
+          id: episodeId,
+          title: ch.title,
+          sequence: episodes.length,
+          sceneIds: episodeSceneIds,
+          sourceChapterId: ch.id,
+          status: "draft",
+        });
+      }
+
+      const videobookWs: StoredVideobookWorkspace = {
+        id: videobookId,
+        type: "videobook",
+        name: `${np.title} - 漫剧`,
+        sourceType: "novel",
+        sourceWorkspaceId: req.params.id,
+        scenes,
+        characters: chars,
+        episodes,
+        defaultAudioSource: sceneAudioSrc,
+        comfyuiUrl: "http://127.0.0.1:8188",
+        status: "scenes",
+        episodeCount: episodes.length,
+        currentEpisode: 0,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      await addWorkspaceToIndex(videobookWs);
+      res.status(201).json({ workspaceId: videobookId });
     } catch (error) {
       next(error);
     }

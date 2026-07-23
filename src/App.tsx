@@ -2213,6 +2213,21 @@ function StudioApp() {
                 window.alert(`导出失败：${err instanceof Error ? err.message : String(err)}`);
               }
             }}
+            onExportToVideobook={async () => {
+              if (!activeWorkspace) return;
+              await saveWorkspace();
+              try {
+                const res = await fetch(`/api/novel/${activeWorkspace.id}/export-videobook`, { method: "POST" });
+                if (!res.ok) {
+                  const err = await res.text().catch(() => "");
+                  throw new Error(err || `HTTP ${res.status}`);
+                }
+                const data = await res.json() as { workspaceId: string };
+                window.alert(`漫剧工作区已创建！\nID: ${data.workspaceId}\n请切换到工作区管理查看。`);
+              } catch (err) {
+                window.alert(`导出漫剧失败：${err instanceof Error ? err.message : String(err)}`);
+              }
+            }}
           />
         ) : activeWorkspace?.type === "videobook" ? (
           <VideobookConsole
@@ -2912,8 +2927,8 @@ function ImportNovelForm({
             color: "#ece6d2",
             fontSize: 14,
             outline: "none"
-          }}
-        />
+            }}
+          />
       </div>
       <div style={{ marginBottom: 16 }}>
         <label style={{

@@ -1,6 +1,6 @@
 // ============================================================
 // NovelConsole — 小说创作主控制台
-// 管理步骤导航 (0-5)、小说项目数据、导出有声书
+// 管理步骤导航 (0-7)、小说项目数据、导出有声书/漫剧
 // ============================================================
 
 import { useState, useCallback, useMemo, useEffect, useRef } from "react";
@@ -22,6 +22,8 @@ import {
   ChevronDown,
   ChevronRight,
   Upload,
+  Image as ImageIcon,
+  Film,
 } from "lucide-react";
 import type { StoredNovelWorkspace, NovelProject, KnowledgeItem, PromptTemplate } from "../../types/novel";
 import StepInspiration from "./StepInspiration";
@@ -30,6 +32,8 @@ import StepCharacters from "./StepCharacters";
 import StepOutline from "./StepOutline";
 import StepChapters from "./StepChapters";
 import StepWriting from "./StepWriting";
+import StepCharacterDesign from "./StepCharacterDesign";
+import StepStoryboardPreplan from "./StepStoryboardPreplan";
 
 // ==================== Types ====================
 
@@ -41,6 +45,7 @@ interface NovelConsoleProps {
   onPatch: (updates: Partial<StoredNovelWorkspace>) => void;
   onSave: () => void;
   onExportToAudiobook: () => Promise<void>;
+  onExportToVideobook?: () => Promise<void>;
 }
 
 interface StepDef {
@@ -74,12 +79,24 @@ const STEPS: StepDef[] = [
   },
   {
     key: 3,
+    label: "角色定妆",
+    icon: <ImageIcon size={16} />,
+    checkComplete: (p) => p.characters.some((c) => c.costumes && c.costumes.length > 0),
+  },
+  {
+    key: 4,
     label: "大纲生成",
     icon: <FileText size={16} />,
     checkComplete: (p) => !!p.outline,
   },
   {
-    key: 4,
+    key: 5,
+    label: "分镜预规划",
+    icon: <Film size={16} />,
+    checkComplete: (p) => (p.storyboards?.length ?? 0) > 0 && p.storyboards!.some((s) => s.scenes.length > 0),
+  },
+  {
+    key: 6,
     label: "章节大纲",
     icon: <List size={16} />,
     checkComplete: (p) => p.chapters.length > 0,
@@ -106,6 +123,7 @@ export default function NovelConsole({
   onPatch,
   onSave,
   onExportToAudiobook,
+  onExportToVideobook,
 }: NovelConsoleProps) {
   const [currentStep, setCurrentStep] = useState(0);
   const [writingChapterId, setWritingChapterId] = useState<string | null>(null);
@@ -179,7 +197,7 @@ export default function NovelConsole({
   const handleEnterWriting = useCallback(
     (chapterId: string) => {
       setWritingChapterId(chapterId);
-      setCurrentStep(5);
+      setCurrentStep(7);
     },
     []
   );
@@ -313,14 +331,14 @@ export default function NovelConsole({
               );
             })}
 
-            {/* Step 5: Writing (only when a chapter is selected) */}
+            {/* Step 7: Writing (only when a chapter is selected) */}
             {writingChapterId && (
               <button
                 style={{
                   ...styles.stepBtn,
-                  ...(currentStep === 5 ? styles.stepBtnActive : {}),
+                  ...(currentStep === 7 ? styles.stepBtnActive : {}),
                 }}
-                onClick={() => setCurrentStep(5)}
+                onClick={() => setCurrentStep(7)}
               >
                 <span style={styles.stepIcon}>
                   <PenLine size={16} />
@@ -450,6 +468,23 @@ export default function NovelConsole({
               <Volume2 size={15} />
               生成有声书
             </button>
+            {onExportToVideobook && (
+              <button
+                style={{
+                  ...styles.exportBtn,
+                  ...(stats.charCount === 0 || stats.chapterCount === 0
+                    ? styles.exportBtnDisabled
+                    : {}),
+                  background: "linear-gradient(135deg, rgba(100, 180, 255, 0.9), rgba(60, 100, 200, 0.9))",
+                }}
+                disabled={stats.charCount === 0 || stats.chapterCount === 0}
+                onClick={onExportToVideobook}
+                title="将小说项目导出为漫剧工作区"
+              >
+                <Film size={15} />
+                生成漫剧
+              </button>
+            )}
           </div>
         </aside>
 
@@ -479,6 +514,13 @@ export default function NovelConsole({
             />
           )}
           {currentStep === 3 && (
+            <StepCharacterDesign
+              project={project}
+              onUpdate={handleNovelUpdate}
+              apiKey={apiKey}
+            />
+          )}
+          {currentStep === 4 && (
             <StepOutline
               project={project}
               onUpdate={handleNovelUpdate}
@@ -486,7 +528,13 @@ export default function NovelConsole({
               customPrompts={customPrompts}
             />
           )}
-          {currentStep === 4 && (
+          {currentStep === 5 && (
+            <StepStoryboardPreplan
+              project={project}
+              onUpdate={handleNovelUpdate}
+            />
+          )}
+          {currentStep === 6 && (
             <StepChapters
               project={project}
               onUpdate={handleNovelUpdate}
@@ -495,13 +543,13 @@ export default function NovelConsole({
               customPrompts={customPrompts}
             />
           )}
-          {currentStep === 5 && writingChapterId && (
+          {currentStep === 7 && writingChapterId && (
             <StepWriting
               project={project}
               chapterId={writingChapterId}
               onUpdate={handleNovelUpdate}
               apiKey={apiKey}
-              onBack={() => setCurrentStep(4)}
+              onBack={() => setCurrentStep(6)}
               onSwitchChapter={handleSwitchChapter}
               customPrompts={customPrompts}
               onSave={onSave}

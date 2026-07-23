@@ -1,0 +1,57 @@
+- main [ref=e3]:
+  - generic [ref=e4]:
+    - generic [ref=e5]:
+      - generic [ref=e6]: RUANXIN MEDIA CREATION
+      - heading "软芯媒体创作" [level=1] [ref=e7]
+    - generic [ref=e8]:
+      - 'button "API Key: sk-***kliz" [ref=e9] [cursor=pointer]'
+      - button "保存" [ref=e15] [cursor=pointer]
+  - generic [ref=e20]:
+    - generic [ref=e23]: 当前使用的是默认 API Key，不保证长期可用。请点击右上角 API Key 区域配置自己的密钥。
+    - button [ref=e24] [cursor=pointer]
+  - generic [ref=e29]:
+    - generic [ref=e30]:
+      - heading "配置 API" [level=3] [ref=e31]
+      - button [ref=e36] [cursor=pointer]
+    - generic [ref=e40]:
+      - button "TTS 语音合成" [ref=e41] [cursor=pointer]
+      - button "LLM 语言模型" [ref=e46] [cursor=pointer]
+      - button "提示词管理" [ref=e50] [cursor=pointer]
+    - generic [ref=e54]:
+      - generic [ref=e55]: TTS 提供商
+      - combobox [ref=e56]:
+        - option "MiMo (xiaomimimo.com)" [selected]
+        - option "MOSS-TTS (本地开源)"
+      - paragraph [ref=e57]:
+        - text: 请输入您的 MiMo API Key。可前往
+        - link "platform.xiaomimimo.com" [ref=e58] [cursor=pointer]:
+          - /url: https://platform.xiaomimimo.com/
+        - text: 获取。
+      - textbox "sk-..." [ref=e59]: sk-cbpjuoes34akq38omkqz9s08s7h9dxwe7cjshz5824kskliz
+      - paragraph [ref=e60]: 当前使用的默认 Key 不可长期使用，不保证可用性，建议尽快配置自己的密钥。
+      - generic [ref=e63]:
+        - paragraph [ref=e64]: API 地址（可选，留空使用默认地址）：
+        - textbox "https://api.xiaomimimo.com/v1/chat/completions" [ref=e65]
+        - paragraph [ref=e66]: token 套餐计划可使用：https://token-plan-cn.xiaomimimo.com/v1/chat/completions
+        - paragraph [ref=e67]: 非套餐请保持默认
+    - generic [ref=e68]:
+      - button "取消" [ref=e69] [cursor=pointer]
+      - button "保存" [ref=e70] [cursor=pointer]
+  - generic [ref=e71]:
+    - complementary [ref=e72]:
+      - generic [ref=e73]:
+        - generic [ref=e76]: 项目库
+        - button "折叠项目库" [ref=e77] [cursor=pointer]
+      - button "新建项目" [ref=e80] [cursor=pointer]
+      - button "删除当前画板" [disabled] [ref=e83]
+    - generic [ref=e87]:
+      - generic [ref=e88]:
+        - textbox "未命名工作台" [ref=e89]
+        - generic [ref=e90]: 右键画布添加节点，拖动端口建立连接
+      - application [ref=e92]:
+        - generic "Control Panel" [ref=e95]:
+          - button "Zoom In" [ref=e96] [cursor=pointer]
+          - button "Zoom Out" [ref=e99] [cursor=pointer]
+          - button "Fit View" [ref=e102] [cursor=pointer]
+          - button "Toggle Interactivity" [ref=e105] [cursor=pointer]
+        - img "Mini Map" [ref=e109]

@@ -83,7 +83,15 @@ export type VideobookPromptCategory =
   | "videobook-scene-split"
   | "videobook-scene-description"
   | "videobook-t2i-prompt"
-  | "videobook-i2v-prompt";
+  | "videobook-i2v-prompt"
+  | "videobook-character-design"
+  | "videobook-costume-design"
+  | "videobook-content-layer"
+  | "videobook-novel-parse"
+  | "videobook-scene-emotion"
+  | "videobook-panel-composition"
+  | "videobook-ai-script"
+  | "videobook-ai-voiceover";
 
 export type PromptTemplateCategory = NovelPromptCategory | AudiobookPromptCategory | VideobookPromptCategory;
 
@@ -108,6 +116,14 @@ export const PROMPT_CATEGORY_LABELS: Record<PromptTemplateCategory, string> = {
   "videobook-scene-description": "场景描述",
   "videobook-t2i-prompt": "生图提示词",
   "videobook-i2v-prompt": "生视频提示词",
+  "videobook-character-design": "角色设计提示词",
+  "videobook-costume-design": "服饰设计提示词",
+  "videobook-content-layer": "内容层编剧",
+  "videobook-novel-parse": "小说解析",
+  "videobook-scene-emotion": "情感氛围",
+  "videobook-panel-composition": "分镜版式",
+  "videobook-ai-script": "AI台词生成",
+  "videobook-ai-voiceover": "AI旁白生成",
 };
 
 /** 小说创作类别列表 */
@@ -133,6 +149,14 @@ export const VIDEOBOOK_PROMPT_CATEGORIES: VideobookPromptCategory[] = [
   "videobook-scene-description",
   "videobook-t2i-prompt",
   "videobook-i2v-prompt",
+  "videobook-character-design",
+  "videobook-costume-design",
+  "videobook-content-layer",
+  "videobook-novel-parse",
+  "videobook-scene-emotion",
+  "videobook-panel-composition",
+  "videobook-ai-script",
+  "videobook-ai-voiceover",
 ];
 
 /** 类别可用的变量占位符 */
@@ -156,6 +180,14 @@ export const PROMPT_CATEGORY_VARIABLES: Record<PromptTemplateCategory, string[]>
   "videobook-scene-description": ["text", "speaker", "emotion", "location", "cameraDirection"],
   "videobook-t2i-prompt": ["scenePrompt", "characterDescription"],
   "videobook-i2v-prompt": ["scenePrompt", "motionDescription"],
+  "videobook-character-design": ["characterName", "description", "visualHint"],
+  "videobook-costume-design": ["characterName", "costumeName", "costumeDescription"],
+  "videobook-content-layer": ["scenePrompt", "characterContext"],
+  "videobook-novel-parse": ["novelText"],
+  "videobook-scene-emotion": ["scenePrompt", "characters"],
+  "videobook-panel-composition": ["scenePrompt", "imagePrompt"],
+  "videobook-ai-script": ["scenePrompt", "characterList", "novelText"],
+  "videobook-ai-voiceover": ["scenePrompt", "context"],
 };
 
 export interface PromptTemplate {
@@ -384,6 +416,33 @@ export interface NarratorStyle {
   defaultTags?: string[];
 }
 
+// ==================== 小说角色服装 ====================
+
+export interface NovelCostume {
+  id: string;
+  name: string;
+  description: string;
+  referenceImage?: string;
+  imageStatus?: "pending" | "generating" | "ready" | "error";
+}
+
+// ==================== 分镜预规划 ====================
+
+export interface NovelStoryboardScene {
+  id: string;
+  title: string;
+  description: string;
+  characterEntries: { characterId: string; costumeId?: string }[];
+  estimatedShots: number;
+  textRange?: { start: number; end: number };
+}
+
+export interface NovelStoryboard {
+  id: string;
+  chapterId: string;
+  scenes: NovelStoryboardScene[];
+}
+
 // ==================== 小说角色（扩展版） ====================
 
 export interface NovelCharacter {
@@ -413,6 +472,11 @@ export interface NovelCharacter {
 
   // ===== 有声书音色配置（核心桥接字段） =====
   voiceConfig?: CharacterVoiceConfig;
+
+  // ===== 漫剧视觉配置 =====
+  referenceImage?: string;
+  imageStatus?: "pending" | "generating" | "ready" | "error";
+  costumes?: NovelCostume[];
 }
 
 // ==================== 结构化语段（含视频预留字段） ====================
@@ -497,6 +561,9 @@ export interface NovelProject {
   narratorStyle?: NarratorStyle;
   segments?: NovelSegment[]; // 全局结构化语段
 
+  // ---- 漫剧分镜预规划 ----
+  storyboards?: NovelStoryboard[];
+
   // ---- 元数据 ----
   createdAt: string;
   updatedAt: string;
@@ -546,37 +613,117 @@ export interface NovelToAudiobookExport {
 
 // ==================== Videobook / 漫剧类型 ====================
 
+export interface VideobookCostume {
+  id: string;
+  name: string;
+  description: string;
+  referenceImage?: string;
+  imageStatus?: "pending" | "generating" | "ready" | "error" | "prompt_ready";
+}
+
+export interface VideobookShot {
+  id: string;
+  order: number;
+  imagePrompt?: string;
+  videoPrompt?: string;
+  imageUrl?: string;
+  lastFrameUrl?: string;
+  videoUrl?: string;
+  duration?: number;
+  transitionIn?: string;
+  transitionOut?: string;
+  costumeOverrides?: Record<string, string>;
+  imageStatus: "pending" | "generating" | "ready" | "error";
+  videoStatus: "pending" | "generating" | "ready" | "error";
+  isStale?: boolean;
+}
+
+export interface VideobookSceneCharacterEntry {
+  characterId: string;
+  costumeId?: string;
+}
+
+export interface VideobookEpisode {
+  id: string;
+  title: string;
+  sequence: number;
+  sceneIds: string[];
+  sourceChapterId?: string;
+  status: "draft" | "processing" | "completed";
+}
+
+export type VideobookAudioSource = "video-embedded" | "tts" | "none";
+
+export type VideobookUtteranceKind = "dialogue" | "voiceover" | "sfx";
+
+export interface VideobookUtterance {
+  id: string;
+  kind: VideobookUtteranceKind;
+  characterId?: string;
+  text?: string;
+  emotion?: string;
+  description?: string;
+  audioUrl?: string;
+  audioDuration?: number;
+  audioStatus: "pending" | "generating" | "ready" | "error" | "skipped";
+}
+
 export interface VideobookScene {
   id: string;
   order: number;
+  episodeId?: string;
   title: string;
   scenePrompt: string;
+  novelText?: string;
   cameraDirection?: string;
   characterIds: string[];
+  characterEntries?: VideobookSceneCharacterEntry[];
+  imagePrompt?: string;
+  videoPrompt?: string;
   imageStatus: "pending" | "generating" | "ready" | "error";
   imageUrl: string | null;
   imageSource: "comfyui-t2i" | "external" | null;
-  imagePrompt?: string;
+  imageError?: string;
+  firstFrameUrl?: string;
+  lastFrameUrl?: string;
   videoStatus: "pending" | "generating" | "ready" | "error";
   videoUrl: string | null;
   videoDuration?: number;
-  audioStatus: "pending" | "generating" | "ready" | "error";
+  videoError?: string;
+  audioSource?: VideobookAudioSource;
+  audioStatus: "pending" | "generating" | "ready" | "error" | "skipped";
   audioUrl: string | null;
   audioDuration?: number;
+  audioError?: string;
   panelLayout?: {
     pageLayout: "single" | "split-2" | "grid-4" | "grid-6";
     gridPosition?: { row: number; col: number; rowSpan: number; colSpan: number };
     caption?: string;
   };
   transition?: "cut" | "fade" | "dissolve";
+  shots?: VideobookShot[];
+  utterances?: VideobookUtterance[];
+  isStale?: boolean;
 }
 
 export interface VideobookCharacter {
   id: string;
   name: string;
   imageUrl?: string;
+  imagePrompt?: string;
   description?: string;
+  visualHint?: string;
+  referenceImageHistory?: string[];
+  voiceSource?: "none" | "design" | "clone";
+  voiceDescription?: string;
+  referenceAudioUrl?: string;
+  voiceSampleUrl?: string;
+  voiceStatus?: "pending" | "generating" | "ready" | "error";
+  costumes?: VideobookCostume[];
+  isStale?: boolean;
 }
+
+export type VideobookStatus = "scenes" | "storyboarding" | "composing" | "video" | "audio" | "rendering" | "ready";
 
 export type StoredVideobookWorkspace = {
   id: string;
@@ -586,9 +733,14 @@ export type StoredVideobookWorkspace = {
   sourceWorkspaceId: string | null;
   scenes: VideobookScene[];
   characters: VideobookCharacter[];
-  audioSource: "mimo-tts" | "moss-tts" | "comfyui";
+  episodes?: VideobookEpisode[];
+  defaultAudioSource?: VideobookAudioSource;
+  audioSource?: VideobookAudioSource;
   comfyuiUrl: string;
-  status: "scenes" | "storyboarding" | "composing" | "video" | "audio" | "rendering" | "ready";
+  status: VideobookStatus;
+  episodeCount?: number;
+  currentEpisode?: number;
+  generationMode?: "keyframe" | "reference";
   createdAt: string;
   updatedAt: string;
 };

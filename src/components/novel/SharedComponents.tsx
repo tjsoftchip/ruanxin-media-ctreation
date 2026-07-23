@@ -688,4 +688,90 @@ JSON结构：{"scenes":[{"title":"string","scenePrompt":"string","cameraDirectio
 场景描述：{scenePrompt}
 运动描述：{motionDescription}`,
   },
+  {
+    id: "tpl-vb-character-design",
+    category: "videobook-character-design",
+    name: "标准角色设计提示词",
+    content: `为角色"{characterName}"生成T2I提示词。
+角色描述：{description}
+视觉特征：{visualHint}
+
+只输出英文提示词，不要解释。`,
+  },
+  {
+    id: "tpl-vb-costume-design",
+    category: "videobook-costume-design",
+    name: "标准服饰设计提示词",
+    content: `为角色"{characterName}"的服装"{costumeName}"生成T2I提示词。
+服装描述：{costumeDescription}
+角色描述：需要搭配角色整体风格
+
+只输出英文提示词，不要解释。`,
+  },
+  {
+    id: "tpl-vb-content-layer",
+    category: "videobook-content-layer",
+    name: "标准内容层编剧",
+    content: `你是一位漫剧内容层编剧。请根据场景描述和角色信息，丰富该场景的内容描述。
+
+要求：
+1. 补充角色情绪和互动
+2. 描述氛围和叙事节奏
+3. 保持可视化，适合后续生成视觉提示词
+4. 中文输出，30-80字
+
+只输出内容描述，不要解释。
+
+场景描述：{scenePrompt}
+角色：{characterContext}`,
+  },
+  {
+    id: "tpl-vb-novel-parse",
+    category: "videobook-novel-parse",
+    name: "标准小说解析",
+    content: `你是一位专业的小说分析专家。请分析以下小说文本，提取出所有角色及其外貌和服装描述。
+
+输出 JSON 格式（只输出 JSON，不要 Markdown）：
+{"characters":[{"name":"string","appearance":"string","costumes":[{"name":"string","description":"string"}]}]}
+
+注意：
+- appearance 是该角色的整体外貌描述
+- costumes 是文本中描述的该角色穿着的服装
+- 如果角色有换装，每个不同服装都列为一个 costume
+
+{novelText}`,
+  },
+  {
+    id: "tpl-vb-scene-emotion",
+    category: "videobook-scene-emotion",
+    name: "标准情感氛围提示",
+    content: `你是一位漫剧情感氛围设计师。请为场景设计情感基调和氛围描述。
+
+要求：
+1. 描述场景的情感基调（温馨/紧张/悬疑/悲伤等）
+2. 描述光影和色调如何配合情感
+3. 描述角色表情和肢体语言
+4. 中文输出，20-50字
+
+场景描述：{scenePrompt}
+出场角色：{characters}`,
+  },
+  {
+    id: "tpl-vb-panel-composition",
+    category: "videobook-panel-composition",
+    name: "标准分镜版式",
+    content: `你是一位漫剧分镜师。请为场景设计分镜版式。
+
+要求：
+1. 根据场景内容推荐版式：single（单页大图）/ split-2（二分格）/ grid-4（四宫格）/ grid-6（六宫格）
+2. 为每个分镜格子设计构图说明
+3. 在格子间标注叙事顺序（Z型/从上到下等）
+4. 中文输出
+
+场景描述：{scenePrompt}
+画面提示词：{imagePrompt}
+
+只输出JSON，不要Markdown：
+{"layout":"single|split-2|grid-4|grid-6","panels":[{"order":1,"composition":"构图说明"}],"readingDirection":"z|vertical"}`,
+  },
 ];

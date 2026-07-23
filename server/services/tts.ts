@@ -1,0 +1,68 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { createProviderFromRequest } from "../providers/index.js";
+
+const execFileAsync = promisify(execFile);
+
+export type SynthesizeTtsParams = {
+  text: string;
+  outputPath: string;
+  voice?: {
+    voiceDescription?: string;
+    referenceAudioUrl?: string;
+  };
+  dataDir: string;
+};
+
+export async function synthesizeTts(params: SynthesizeTtsParams): Promise<void> {
+  const { text, outputPath, voice, dataDir } = params;
+  const provider = await createProviderFromRequest(dataDir);
+
+  const dir = path.dirname(outputPath);
+  await mkdir(dir, { recursive: true });
+
+  let result;
+  if (voice?.referenceAudioUrl) {
+    result = await provider.voiceClone({
+      text,
+      referenceAudioDataUrl: voice.referenceAudioUrl,
+      instruction: "请用自然流畅的语气朗读",
+    });
+  } else if (voice?.voiceDescription) {
+    result = await provider.voiceDesign({
+      text,
+      voiceDescription: voice.voiceDescription,
+      instruction: "请用自然流畅的语气朗读",
+    });
+  } else {
+    result = await provider.synthesize({
+      text,
+      voice: "default",
+      instruction: "请用自然流畅的语气朗读",
+    });
+  }
+
+  const base64Match = result.audioDataUrl.match(/^data:[^;]+;base64,(.+)$/);
+  if (base64Match) {
+    await writeFile(outputPath, base64Match[1], "base64");
+  } else {
+    throw new Error("TTS 返回的音频数据格式异常，非 base64 data URL。");
+  }
+}
+
+export async function getAudioDuration(audioPath: string): Promise<number> {
+  try {
+    const { stdout } = await execFileAsync("ffprobe", [
+      "-v", "error",
+      "-show_entries", "format=duration",
+      "-of", "default=noprint_wrappers=1:nokey=1",
+      audioPath,
+    ]);
+    const seconds = parseFloat(stdout.trim());
+    return isNaN(seconds) ? 5 : Math.ceil(seconds);
+  } catch {
+    return 5;
+  }
+}

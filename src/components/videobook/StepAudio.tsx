@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { AudioLines, Play, Square, Loader2, SkipForward, Music } from "lucide-react";
 import type { StoredVideobookWorkspace } from "../../types/novel";
 
 interface StepAudioProps {
@@ -6,35 +8,79 @@ interface StepAudioProps {
 }
 
 export default function StepAudio({ workspace, onUpdate }: StepAudioProps) {
-  const readyImages = workspace.scenes.filter((s) => s.imageStatus === "ready");
+  const [playingId, setPlayingId] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  async function handleBatchGenerate() {
+    setLoading(true);
+    try {
+      const res = await fetch(`/api/videobook/${workspace.id}/batch-generate-audio`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      if (!res.ok) throw new Error("生成失败");
+      const data = await res.json();
+      window.alert(`音频生成完成！成功: ${data.success}/${data.total}`);
+    } catch (e) {
+      alert(e instanceof Error ? e.message : "生成失败");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function playAudio(sceneId: string, url: string) {
+    if (playingId === sceneId) {
+      setPlayingId(null);
+      return;
+    }
+    setPlayingId(sceneId);
+    const audio = new Audio(url);
+    audio.onended = () => setPlayingId(null);
+    audio.play().catch(() => setPlayingId(null));
+  }
+
+  const pending = workspace.scenes.filter((s) => s.audioStatus === "pending" || s.audioStatus === "generating").length;
 
   return (
     <div>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
-        <h3 style={{ color: "#c5a45d", margin: 0 }}>音频管理</h3>
-        <span style={{ color: "#888", fontSize: 12 }}>
-          {workspace.scenes.filter((s) => s.audioStatus === "ready").length}/{workspace.scenes.length} 已生成
-        </span>
-      </div>
-      <div style={{ color: "#aaa", fontSize: 13, marginBottom: 16, padding: 12, background: "#1a1a2e", borderRadius: 6, border: "1px solid #2a2a4a" }}>
-        音频将通过 TTS 服务生成。请确保 TTS 服务已配置。
-      </div>
-      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-        {readyImages.map((scene) => (
-          <div key={scene.id} style={{
-            display: "flex", alignItems: "center", gap: 12,
-            background: "#1a1a2e", borderRadius: 6, padding: "8px 12",
-            border: "1px solid #2a2a4a",
-          }}>
-            <span style={{ color: "#c5a45d", fontWeight: 600, minWidth: 60 }}>#{scene.order + 1}</span>
-            <span style={{ flex: 1, color: "#ddd", fontSize: 13 }}>{scene.title}</span>
-            <span style={{ fontSize: 11, color: scene.audioUrl ? "#4ade80" : "#666" }}>
-              {scene.audioUrl ? "✅ 有音频" : "⏸ 待生成"}
-            </span>
-            {scene.audioUrl && (
-              <audio src={`/api/files/${encodeURIComponent(scene.audioUrl)}`} controls
-                style={{ height: 30, maxWidth: 200 }} />
-            )}
+      <h3 className="videobook-section-title">场景音频</h3>
+      <p className="videobook-text-secondary">为每个场景生成配音或背景音乐</p>
+
+        {workspace.scenes.some((s) => s.audioSource === "tts" || s.audioSource === undefined) && (
+          <p className="videobook-text-muted">提示: 部分场景使用 TTS 语音合成，请确保已配置 TTS API。</p>
+        )}
+
+      <button type="button" className="videobook-btn-gold" onClick={handleBatchGenerate} disabled={loading || pending === 0}>
+        {loading ? <Loader2 size={14} className="spin" /> : null}
+        {loading ? "生成中..." : `批量生成音频 (${pending} 个待处理)`}
+      </button>
+
+      <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 16 }}>
+        {workspace.scenes.map((scene) => (
+          <div key={scene.id} className="videobook-card" style={{ display: "flex", alignItems: "center", gap: 12 }}>
+            <AudioLines size={20} className="videobook-icon-muted" />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ color: "#f2ead5", fontWeight: 500, fontSize: 13 }}>{scene.title}</div>
+              <div className="videobook-text-muted" style={{ fontSize: 10 }}>
+                来源: {scene.audioSource === "none" ? "背景音乐" : "TTS"} | 状态: {scene.audioStatus}
+              </div>
+            </div>
+            <div style={{ display: "flex", gap: 4 }}>
+              {scene.audioUrl && (
+                <button type="button"
+                  className={playingId === scene.id ? "videobook-btn-danger" : "videobook-btn-gold"}
+                  style={{ padding: "4px 10px", fontSize: 11 }}
+                  onClick={() => playAudio(scene.id, scene.audioUrl!)}>
+                  {playingId === scene.id ? <Square size={12} /> : <Play size={12} />}
+                  {playingId === scene.id ? "停止" : "播放"}
+                </button>
+              )}
+              {scene.audioSource === "none" && !scene.audioUrl && (
+                <span className="videobook-text-muted" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                  <Music size={12} /> 等待生成
+                </span>
+              )}
+            </div>
           </div>
         ))}
       </div>

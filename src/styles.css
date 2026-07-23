@@ -314,8 +314,10 @@ h1 {
   min-height: 0;
   display: grid;
   grid-template-columns: 280px 1fr;
+  grid-template-rows: 1fr;
   gap: 14px;
   padding: 14px 24px 24px;
+  overflow: hidden;
   transition: grid-template-columns 0.3s ease;
 }
 
@@ -2250,4 +2252,266 @@ a.stash-round-action:hover {
 @keyframes spin {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
+}
+
+/* ===== Videobook Console (unified theme) ===== */
+
+.videobook-console {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  background: #080807;
+}
+
+.videobook-console .videobook-titlebar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  background: rgba(13, 13, 11, 0.78);
+  border-bottom: 1px solid rgba(197, 164, 93, 0.12);
+  flex-shrink: 0;
+}
+
+.videobook-console .videobook-titlebar input {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: #ece6d2;
+  font-size: 15px;
+  font-weight: 600;
+  padding: 4px 8px;
+  outline: none;
+  flex: 1;
+  max-width: 300px;
+}
+
+.videobook-console .videobook-titlebar input:focus {
+  border-color: rgba(197, 164, 93, 0.3);
+  background: rgba(9, 9, 8, 0.5);
+}
+
+.videobook-console .videobook-titlebar .stats {
+  font-size: 11px;
+  color: #7a7360;
+  margin-left: 8px;
+}
+
+.videobook-console .videobook-titlebar .status-badge {
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  background: rgba(197, 164, 93, 0.15);
+  color: #c5a45d;
+}
+
+.videobook-console .videobook-titlebar .task-info {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: #c5a45d;
+  font-size: 11px;
+}
+
+.videobook-console .videobook-titlebar .task-error {
+  color: #c06040;
+  font-size: 11px;
+}
+
+.videobook-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.videobook-sidebar {
+  width: 160px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 0;
+  background: rgba(13, 13, 11, 0.78);
+  border-right: 1px solid rgba(197, 164, 93, 0.12);
+  overflow-y: auto;
+}
+
+.videobook-step-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: #a09880;
+  font-size: 13px;
+  cursor: pointer;
+  transition: all 0.15s;
+  text-align: left;
+  width: 100%;
+}
+
+.videobook-step-btn:hover {
+  background: rgba(197, 164, 93, 0.08);
+  color: #ece6d2;
+}
+
+.videobook-step-btn.active {
+  background: rgba(197, 164, 93, 0.15);
+  color: #c5a45d;
+}
+
+.videobook-main {
+  flex: 1;
+  padding: 20px;
+  overflow: auto;
+  color: #ece6d2;
+}
+
+/* ===== Videobook Shared Step Styles ===== */
+
+.videobook-card {
+  background: rgba(13, 13, 11, 0.8);
+  border: 1px solid rgba(197, 164, 93, 0.2);
+  border-radius: 8px;
+  padding: 14px;
+}
+
+.videobook-input {
+  width: 100%;
+  border: 1px solid rgba(197, 164, 93, 0.28);
+  background: rgba(9, 9, 8, 0.76);
+  color: #f2ead5;
+  border-radius: 5px;
+  padding: 9px 10px;
+  outline: none;
+  font-size: 13px;
+}
+
+.videobook-input:focus {
+  outline: 2px solid rgba(197, 164, 93, 0.3);
+  border-color: #c5a45d;
+}
+
+.videobook-btn-gold {
+  padding: 8px 20px;
+  background: #c5a45d;
+  color: #080807;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 13px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.videobook-btn-gold:hover:not(:disabled) {
+  background: #d4b36c;
+}
+
+.videobook-btn-ghost {
+  padding: 6px 14px;
+  background: transparent;
+  color: #c5a45d;
+  border: 1px solid rgba(197, 164, 93, 0.38);
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.videobook-btn-ghost:hover:not(:disabled) {
+  background: rgba(197, 164, 93, 0.08);
+  border-color: rgba(226, 194, 119, 0.85);
+}
+
+.videobook-btn-danger {
+  padding: 6px 14px;
+  background: transparent;
+  color: #ef4444;
+  border: 1px solid rgba(239, 68, 68, 0.4);
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.videobook-btn-danger:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.1);
+}
+
+.videobook-btn-ghost-sm {
+  padding: 4px 10px;
+  background: transparent;
+  color: #c5a45d;
+  border: 1px solid rgba(197, 164, 93, 0.38);
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.videobook-btn-ghost-sm:hover:not(:disabled) {
+  background: rgba(197, 164, 93, 0.08);
+}
+
+.videobook-btn-outline {
+  padding: 6px 14px;
+  background: transparent;
+  color: #a09880;
+  border: 1px solid rgba(197, 164, 93, 0.25);
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.videobook-btn-outline:hover:not(:disabled) {
+  background: rgba(197, 164, 93, 0.08);
+  color: #ece6d2;
+}
+
+.videobook-icon-muted {
+  color: #7a7360;
+}
+
+.videobook-text-muted {
+  color: #7a7360;
+  font-size: 12px;
+}
+
+.videobook-text-secondary {
+  color: #a09880;
+  font-size: 12px;
+}
+
+.videobook-section-title {
+  color: #c5a45d;
+  font-size: 15px;
+  font-weight: 600;
+  margin: 0 0 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ===== Board sidebar scroll fix ===== */
+
+.board-sidebar {
+  min-height: 0;
+}
+
+.board-sidebar .board-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
 }

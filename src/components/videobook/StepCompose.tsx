@@ -1,5 +1,4 @@
-import { useState } from "react";
-import { Layout, Loader2 } from "lucide-react";
+import { Image, Layout } from "lucide-react";
 import type { StoredVideobookWorkspace } from "../../types/novel";
 
 interface StepComposeProps {
@@ -8,75 +7,53 @@ interface StepComposeProps {
 }
 
 const LAYOUTS = [
-  { value: "single", label: "单页", cols: 1 },
-  { value: "split-2", label: "二分", cols: 2 },
-  { value: "grid-4", label: "四格", cols: 4 },
-  { value: "grid-6", label: "六格", cols: 6 },
+  { value: "single", label: "单页" },
+  { value: "split-2", label: "二分格" },
+  { value: "grid-4", label: "四宫格" },
 ];
 
 export default function StepCompose({ workspace, onUpdate }: StepComposeProps) {
-  const [previewing, setPreviewing] = useState(false);
-  const [pages, setPages] = useState<string[]>([]);
+  function setLayout(sceneId: string, layout: string) {
+    onUpdate({
+      scenes: workspace.scenes.map((s) =>
+        s.id === sceneId
+          ? { ...s, panelLayout: { ...(s.panelLayout || {}), pageLayout: layout as "single" | "split-2" | "grid-4" | "grid-6" } }
+          : s
+      ),
+    });
+  }
 
-  async function handlePreview() {
-    setPreviewing(true);
-    try {
-      const res = await fetch(`/api/videobook/${workspace.id}/compose-pages`, { method: "POST" });
-      if (!res.ok) throw new Error("排版预览失败");
-      const data = await res.json();
-      setPages(data.pages || []);
-    } catch (e) {
-      alert(e instanceof Error ? e.message : "排版预览失败");
-    } finally {
-      setPreviewing(false);
+  function handlePreview() {
+    const first = workspace.scenes.find((s) => s.imageUrl);
+    if (first?.imageUrl) {
+      window.open(`/api/files/${encodeURIComponent(first.imageUrl)}`, "_blank");
+    } else {
+      alert("没有可预览的图片，请先生成图片。");
     }
   }
 
-  function setLayout(sceneId: string, layout: string) {
-    const scenes = workspace.scenes.map((s) =>
-      s.id === sceneId ? { ...s, panelLayout: { ...(s.panelLayout || {}), pageLayout: layout as never } } : s
-    );
-    onUpdate({ scenes });
-  }
-
-  const readyScenes = workspace.scenes.filter((s) => s.imageUrl);
-
   return (
     <div>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
-        <h3 style={{ color: "#c5a45d", margin: 0 }}>漫画排版</h3>
-        <button type="button" style={previewBtnStyle} onClick={handlePreview} disabled={previewing || readyScenes.length === 0}>
-          {previewing ? <Loader2 size={14} className="spin" /> : <Layout size={14} />}
-          {previewing ? " 生成中..." : " 预览排版"}
-        </button>
-      </div>
-      {pages.length > 0 && (
-        <div style={{ marginBottom: 16 }}>
-          <span style={{ color: "#888", fontSize: 12 }}>生成了 {pages.length} 页</span>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
-            {pages.map((p, i) => (
-              <img key={i} src={`/api/files/${encodeURIComponent(p)}`} alt={`Page ${i + 1}`}
-                style={{ width: 100, height: 140, objectFit: "cover", borderRadius: 4, border: "1px solid #333" }} />
-            ))}
-          </div>
-        </div>
-      )}
-      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-        {readyScenes.map((scene) => (
-          <div key={scene.id} style={{
-            display: "flex", alignItems: "center", gap: 8,
-            background: "#1a1a2e", borderRadius: 6, padding: "8px 12",
-            border: "1px solid #2a2a4a",
-          }}>
-            <span style={{ color: "#c5a45d", fontWeight: 600, minWidth: 60 }}>#{scene.order + 1}</span>
-            <span style={{ flex: 1, color: "#ddd", fontSize: 13 }}>{scene.title}</span>
+      <h3 className="videobook-section-title">排版布局</h3>
+      <p className="videobook-text-secondary">为每个场景选择页面布局方式（{workspace.scenes.filter((s) => s.imageUrl).length} 个场景有图片）</p>
+
+      <button type="button" className="videobook-btn-gold" onClick={handlePreview}>
+        <Image size={14} /> 预览首张
+      </button>
+
+      <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 16 }}>
+        {workspace.scenes.map((scene) => (
+          <div key={scene.id} className="videobook-card" style={{ display: "flex", alignItems: "center", gap: 12 }}>
+            <Layout size={16} className="videobook-icon-muted" />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ color: "#f2ead5", fontWeight: 500, fontSize: 13 }}>{scene.title}</div>
+              <div className="videobook-text-muted" style={{ fontSize: 10 }}>图片: {scene.imageUrl ? "有" : "无"}</div>
+            </div>
             <div style={{ display: "flex", gap: 4 }}>
               {LAYOUTS.map((l) => (
-                <button key={l.value} type="button" style={{
-                  ...layoutBtnStyle,
-                  background: scene.panelLayout?.pageLayout === l.value ? "#c5a45d" : "transparent",
-                  color: scene.panelLayout?.pageLayout === l.value ? "#0d0d1a" : "#888",
-                }} onClick={() => setLayout(scene.id, l.value)}>
+                <button key={l.value} type="button" onClick={() => setLayout(scene.id, l.value)}
+                  className={scene.panelLayout?.pageLayout === l.value ? "videobook-btn-gold" : "videobook-btn-outline"}
+                  style={{ padding: "4px 10px", fontSize: 11 }}>
                   {l.label}
                 </button>
               ))}
@@ -87,14 +64,3 @@ export default function StepCompose({ workspace, onUpdate }: StepComposeProps) {
     </div>
   );
 }
-
-const previewBtnStyle: React.CSSProperties = {
-  padding: "6px 14px", background: "#c5a45d", color: "#0d0d1a",
-  border: "none", borderRadius: 4, cursor: "pointer", fontSize: 12,
-  display: "inline-flex", alignItems: "center", gap: 4,
-};
-
-const layoutBtnStyle: React.CSSProperties = {
-  padding: "3px 8px", border: "1px solid #555", borderRadius: 3,
-  cursor: "pointer", fontSize: 11,
-};
