@@ -692,38 +692,82 @@ export function registerVideobookRoutes(app: Express): void {
         return;
       }
 
-      const ttsText = scene.novelText || scene.scenePrompt;
-      if (!ttsText) {
-        res.status(400).json({ error: "场景没有文本内容用于 TTS 生成。" });
+      const speechUtts = (scene.utterances || []).filter(
+        (u) => (u.kind === "dialogue" || u.kind === "voiceover") && u.text && u.text.trim()
+      );
+
+      // 无台词时保留旧逻辑作为兜底
+      if (speechUtts.length === 0) {
+        const ttsText = scene.novelText || scene.scenePrompt;
+        if (!ttsText) {
+          scene.audioStatus = "skipped";
+          ws.updatedAt = nowISO();
+          await writeSingleWorkspaceAndUpdateIndex(ws);
+          res.json(scene);
+          return;
+        }
+        scene.audioStatus = "generating";
+        await writeSingleWorkspaceAndUpdateIndex(ws);
+        try {
+          const outputDir = path.join(workspacesDir, "..", "videobook", ws.id, "audio");
+          const outputPath = path.join(outputDir, `${scene.id}.wav`);
+          const { synthesizeTts, getAudioDuration } = await import("../services/tts.js");
+          await synthesizeTts({ text: ttsText, outputPath, dataDir });
+          const duration = await getAudioDuration(outputPath);
+          scene.audioUrl = outputPath;
+          scene.audioDuration = duration;
+          scene.audioStatus = "ready";
+        } catch (err) {
+          scene.audioStatus = "error";
+          scene.audioError = err instanceof Error ? err.message : String(err);
+        }
+        ws.updatedAt = nowISO();
+        await writeSingleWorkspaceAndUpdateIndex(ws);
+        res.json(scene);
         return;
       }
 
+      // 逐条生成 utterance 音频
       scene.audioStatus = "generating";
       await writeSingleWorkspaceAndUpdateIndex(ws);
 
-      try {
-        const outputDir = path.join(workspacesDir, "..", "videobook", ws.id, "audio");
-        const outputPath = path.join(outputDir, `${scene.id}.wav`);
+      const outputDir = path.join(workspacesDir, "..", "videobook", ws.id, "audio");
+      const { synthesizeTts, getAudioDuration } = await import("../services/tts.js");
+      let totalDuration = 0;
+      let successCount = 0;
 
-        const { synthesizeTts, getAudioDuration } = await import("../services/tts.js");
-        await synthesizeTts({
-          text: ttsText,
-          outputPath,
-          dataDir,
-        });
-
-        const duration = await getAudioDuration(outputPath);
-        scene.audioUrl = outputPath;
-        scene.audioDuration = duration;
-        scene.audioStatus = "ready";
-      } catch (err: unknown) {
-        scene.audioStatus = "error";
-        scene.audioError = err instanceof Error ? err.message : String(err);
+      for (const utt of speechUtts) {
+        utt.audioStatus = "generating";
+        const char = utt.characterId ? ws.characters.find((c) => c.id === utt.characterId) : undefined;
+        const outputPath = path.join(outputDir, `${scene.id}_${utt.id}.wav`);
+        try {
+          await synthesizeTts({
+            text: utt.text!,
+            outputPath,
+            dataDir,
+            voice: char?.voiceDescription || char?.referenceAudioUrl
+              ? {
+                  voiceDescription: char?.voiceDescription,
+                  referenceAudioUrl: char?.referenceAudioUrl,
+                }
+              : undefined,
+          });
+          const duration = await getAudioDuration(outputPath);
+          utt.audioUrl = outputPath;
+          utt.audioDuration = duration;
+          utt.audioStatus = "ready";
+          totalDuration += duration;
+          successCount++;
+        } catch (err) {
+          utt.audioStatus = "error";
+        }
       }
 
+      scene.audioDuration = totalDuration;
+      scene.audioStatus = successCount > 0 ? "ready" : "error";
       ws.updatedAt = nowISO();
       await writeSingleWorkspaceAndUpdateIndex(ws);
-      res.json(scene);
+      res.json({ scene, success: successCount, total: speechUtts.length, totalDuration });
     } catch (error) { next(error); }
   });
 
