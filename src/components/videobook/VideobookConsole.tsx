@@ -30,8 +30,8 @@ const STEPS = [
   { key: 2, label: "角色", icon: User },
   { key: 3, label: "图片", icon: Image },
   { key: 4, label: "排版", icon: Layout },
-  { key: 5, label: "视频", icon: Clapperboard },
-  { key: 6, label: "音频", icon: AudioLines },
+  { key: 5, label: "音频", icon: AudioLines },
+  { key: 6, label: "视频", icon: Clapperboard },
   { key: 7, label: "合成", icon: Download },
 ];
 
@@ -138,8 +138,8 @@ export default function VideobookConsole({ workspace, onPatch, onSave }: Videobo
           {currentStep === 2 && <StepCharacters workspace={workspace} onUpdate={handleUpdate} />}
           {currentStep === 3 && <StepImages workspace={workspace} onUpdate={handleUpdate} />}
           {currentStep === 4 && <StepCompose workspace={workspace} onUpdate={handleUpdate} />}
-          {currentStep === 5 && <StepVideo workspace={workspace} onUpdate={handleUpdate} />}
-          {currentStep === 6 && <StepAudio workspace={workspace} onUpdate={handleUpdate} />}
+          {currentStep === 5 && <StepAudio workspace={workspace} onUpdate={handleUpdate} />}
+          {currentStep === 6 && <StepVideo workspace={workspace} onUpdate={handleUpdate} />}
           {currentStep === 7 && (
             <StepRender workspaceId={workspace.id} workspaceName={workspace.name} />
           )}
