@@ -133,11 +133,21 @@ export function registerSettingsRoutes(app: Express): void {
   app.put("/api/comfyui/settings", async (req, res, next) => {
     try {
       const stored = await readStoredSettings();
-      const url = typeof req.body?.url === "string" && req.body.url.trim()
-        ? req.body.url.trim() : "http://127.0.0.1:8188";
+      const raw = typeof req.body?.url === "string" ? req.body.url.trim() : "";
+      let url = "";
+      if (raw) {
+        try {
+          const parsed = new URL(raw);
+          if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new Error("invalid protocol");
+          url = parsed.toString().replace(/\/+$/, "");
+        } catch {
+          res.status(400).json({ error: "无效的 ComfyUI 地址，需为 http:// 或 https:// 开头的完整 URL" });
+          return;
+        }
+      }
+      if (!url) url = "http://127.0.0.1:8188";
       const merged: StoredSettings = { ...stored, comfyui: { url } };
       await mkdir(dataDir, { recursive: true });
-      const { writeJsonFile } = await import("../services/fs.js");
       await writeJsonFile(settingsFilePath, merged);
       res.json({ url });
     } catch (error) { next(error); }

@@ -795,12 +795,21 @@ export function normalizeStoredSettings(value: unknown): StoredSettings {
     }
   }
 
+  let comfyui: StoredSettings["comfyui"];
+  const comfyuiRaw = candidate.comfyui;
+  if (comfyuiRaw && typeof comfyuiRaw === "object") {
+    const c = comfyuiRaw as Record<string, unknown>;
+    const url = typeof c.url === "string" ? c.url.trim() : "";
+    if (url) comfyui = { url };
+  }
+
   return {
     ...(apiKey ? { apiKey } : {}),
     ...(apiEndpoint ? { apiEndpoint } : {}),
     llm,
     prompts,
     ...(ttsProvider ? { ttsProvider } : {}),
+    ...(comfyui ? { comfyui } : {}),
   };
 }
 

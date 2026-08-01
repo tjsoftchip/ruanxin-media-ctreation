@@ -335,7 +335,6 @@ function StudioApp() {
   const [availableModels, setAvailableModels] = useState<string[]>([]);
   const [modelsLoading, setModelsLoading] = useState(false);
   const [modelsError, setModelsError] = useState<string | null>(null);
-  const [comfyuiUrl, setComfyuiUrl] = useState("http://127.0.0.1:8188");
   const [comfyuiUrlInput, setComfyuiUrlInput] = useState("http://127.0.0.1:8188");
   const [ttsProviderName, setTtsProviderName] = useState<string>(() => localStorage.getItem(TTS_PROVIDER_STORAGE_KEY) || "mimo");
   const [ttsProviderBaseUrl, setTtsProviderBaseUrl] = useState("");
@@ -568,7 +567,6 @@ function StudioApp() {
         const comfyuiRes = await fetch("/api/comfyui/settings");
         if (comfyuiRes.ok) {
           const comfyuiData = await comfyuiRes.json();
-          setComfyuiUrl(comfyuiData.url || "http://127.0.0.1:8188");
           setComfyuiUrlInput(comfyuiData.url || "http://127.0.0.1:8188");
         }
       } catch { /* ignore */ }
@@ -698,11 +696,15 @@ function StudioApp() {
 
   async function saveComfyuiSettings() {
     try {
-      await fetch("/api/comfyui/settings", {
+      const res = await fetch("/api/comfyui/settings", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url: comfyuiUrlInput }),
       });
+      if (res.ok) {
+        const data = await res.json();
+        setComfyuiUrlInput(data.url || comfyuiUrlInput);
+      }
     } catch (error) {
       console.warn("[settings] failed to persist ComfyUI settings", error);
     }
