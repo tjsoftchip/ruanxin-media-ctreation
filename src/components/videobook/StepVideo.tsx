@@ -46,6 +46,11 @@ export default function StepVideo({ workspace, onUpdate }: StepVideoProps) {
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ color: "#f2ead5", fontWeight: 500, fontSize: 13 }}>{scene.title}</div>
               <div className="videobook-text-muted" style={{ fontSize: 10 }}>状态: {scene.videoStatus} | 视频: {scene.videoUrl ? "有" : "无"}</div>
+              {scene.audioDuration !== undefined ? (
+                <div className="videobook-text-muted" style={{ fontSize: 10 }}>音频驱动时长: {scene.audioDuration.toFixed(1)}s</div>
+              ) : (scene.utterances?.length ?? 0) > 0 ? (
+                <div style={{ fontSize: 10, color: "#e0b158" }}>⚠ 请先生成台词音频</div>
+              ) : null}
             </div>
           </div>
         ))}
