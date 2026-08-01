@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useState, useRef, type ReactNode } from "react";
 import { AudioLines, Play, Square, Loader2, MessageSquare, Mic, Music, CheckCircle2, XCircle, Clock } from "lucide-react";
 import type { StoredVideobookWorkspace, VideobookScene, VideobookUtterance, VideobookUtteranceKind } from "../../types/novel";
 
@@ -12,7 +12,9 @@ export default function StepAudio({ workspace, onUpdate }: StepAudioProps) {
   const [generatingScene, setGeneratingScene] = useState<string | null>(null);
   const [batchLoading, setBatchLoading] = useState(false);
 
-  const targetScenes = workspace.scenes.filter((s) => s.audioStatus !== "ready");
+  const targetScenes = workspace.scenes.filter(
+    (s) => s.audioStatus !== "ready" && (s.audioSource || workspace.defaultAudioSource || "tts") === "tts"
+  );
 
   const kindLabelMap: Record<VideobookUtteranceKind, string> = { dialogue: "台词", voiceover: "旁白", sfx: "音效" };
   const kindColorMap: Record<VideobookUtteranceKind, string> = { dialogue: "#4ade80", voiceover: "#c5a45d", sfx: "#60a5fa" };
@@ -45,6 +47,7 @@ export default function StepAudio({ workspace, onUpdate }: StepAudioProps) {
   async function generateAll() {
     setBatchLoading(true);
     let success = 0;
+    let updatedScenes = [...workspace.scenes];
     try {
       for (const scene of targetScenes) {
         const res = await fetch(`/api/videobook/${workspace.id}/scenes/${scene.id}/audio`, {
@@ -53,24 +56,39 @@ export default function StepAudio({ workspace, onUpdate }: StepAudioProps) {
         if (res.ok) {
           const data = await res.json();
           if (data.scene) {
-            workspace.scenes = workspace.scenes.map((s) => s.id === scene.id ? data.scene : s);
+            updatedScenes = updatedScenes.map((s) => s.id === scene.id ? data.scene : s);
             success++;
           }
         }
       }
-      onUpdate({ scenes: [...workspace.scenes] });
+      onUpdate({ scenes: updatedScenes });
       window.alert(`音频生成完成！成功: ${success}/${targetScenes.length}`);
     } finally {
       setBatchLoading(false);
     }
   }
 
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+
   function playUttAudio(uttId: string, url: string) {
-    if (playingId === uttId) { setPlayingId(null); return; }
+    if (playingId === uttId) {
+      audioRef.current?.pause();
+      audioRef.current = null;
+      setPlayingId(null);
+      return;
+    }
+    audioRef.current?.pause();
     setPlayingId(uttId);
-    const audio = new Audio(url);
-    audio.onended = () => setPlayingId(null);
-    audio.play().catch(() => setPlayingId(null));
+    const audio = new Audio("/api/files/" + encodeURIComponent(url));
+    audioRef.current = audio;
+    audio.onended = () => {
+      audioRef.current = null;
+      setPlayingId(null);
+    };
+    audio.play().catch(() => {
+      audioRef.current = null;
+      setPlayingId(null);
+    });
   }
 
   function charName(utt: VideobookUtterance): string {
