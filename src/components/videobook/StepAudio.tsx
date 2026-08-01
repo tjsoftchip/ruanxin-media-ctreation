@@ -25,6 +25,7 @@ export default function StepAudio({ workspace, onUpdate }: StepAudioProps) {
   };
 
   async function generateScene(sceneId: string) {
+    if (batchLoading || generatingScene !== null) return;
     setGeneratingScene(sceneId);
     try {
       const res = await fetch(`/api/videobook/${workspace.id}/scenes/${sceneId}/audio`, {
@@ -45,24 +46,29 @@ export default function StepAudio({ workspace, onUpdate }: StepAudioProps) {
   }
 
   async function generateAll() {
+    if (generatingScene !== null) return;
     setBatchLoading(true);
     let success = 0;
+    let total = 0;
     let updatedScenes = [...workspace.scenes];
     try {
       for (const scene of targetScenes) {
         const res = await fetch(`/api/videobook/${workspace.id}/scenes/${scene.id}/audio`, {
           method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
         });
-        if (res.ok) {
-          const data = await res.json();
-          if (data.scene) {
-            updatedScenes = updatedScenes.map((s) => s.id === scene.id ? data.scene : s);
-            success++;
-          }
+        if (!res.ok) throw new Error(`场景「${scene.title}」生成失败`);
+        const data = await res.json();
+        if (data.scene) {
+          updatedScenes = updatedScenes.map((s) => s.id === scene.id ? data.scene : s);
+          success += data.success ?? 0;
+          total += data.total ?? 0;
         }
       }
       onUpdate({ scenes: updatedScenes });
-      window.alert(`音频生成完成！成功: ${success}/${targetScenes.length}`);
+      window.alert(`音频生成完成！成功: ${success}/${total}`);
+    } catch (e) {
+      onUpdate({ scenes: updatedScenes });
+      window.alert(e instanceof Error ? `生成出错: ${e.message}` : "生成出错");
     } finally {
       setBatchLoading(false);
     }
@@ -123,7 +129,7 @@ export default function StepAudio({ workspace, onUpdate }: StepAudioProps) {
       <h3 className="videobook-section-title">场景台词音频</h3>
       <p className="videobook-text-secondary">逐条生成台词音频，累加时长将驱动视频时长</p>
 
-      <button type="button" className="videobook-btn-gold" onClick={generateAll} disabled={batchLoading || targetScenes.length === 0}>
+      <button type="button" className="videobook-btn-gold" onClick={generateAll} disabled={batchLoading || generatingScene !== null || targetScenes.length === 0}>
         {batchLoading ? <Loader2 size={14} className="spin" /> : null}
         {batchLoading ? "生成中..." : `一键生成所有台词 (${targetScenes.length} 个待处理)`}
       </button>
