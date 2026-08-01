@@ -688,7 +688,7 @@ export function registerVideobookRoutes(app: Express): void {
         scene.audioDuration = undefined;
         ws.updatedAt = nowISO();
         await writeSingleWorkspaceAndUpdateIndex(ws);
-        res.json(scene);
+        res.json({ scene, success: 0, total: 0, totalDuration: 0 });
         return;
       }
 
@@ -703,17 +703,18 @@ export function registerVideobookRoutes(app: Express): void {
           scene.audioStatus = "skipped";
           ws.updatedAt = nowISO();
           await writeSingleWorkspaceAndUpdateIndex(ws);
-          res.json(scene);
+          res.json({ scene, success: 0, total: 0, totalDuration: 0 });
           return;
         }
         scene.audioStatus = "generating";
         await writeSingleWorkspaceAndUpdateIndex(ws);
+        let duration: number | undefined;
         try {
           const outputDir = path.join(workspacesDir, "..", "videobook", ws.id, "audio");
           const outputPath = path.join(outputDir, `${scene.id}.wav`);
           const { synthesizeTts, getAudioDuration } = await import("../services/tts.js");
           await synthesizeTts({ text: ttsText, outputPath, dataDir });
-          const duration = await getAudioDuration(outputPath);
+          duration = await getAudioDuration(outputPath);
           scene.audioUrl = outputPath;
           scene.audioDuration = duration;
           scene.audioStatus = "ready";
@@ -723,12 +724,14 @@ export function registerVideobookRoutes(app: Express): void {
         }
         ws.updatedAt = nowISO();
         await writeSingleWorkspaceAndUpdateIndex(ws);
-        res.json(scene);
+        res.json({ scene, success: duration ? 1 : 0, total: 1, totalDuration: duration || 0 });
         return;
       }
 
       // 逐条生成 utterance 音频
       scene.audioStatus = "generating";
+      scene.audioUrl = null;
+      scene.audioError = undefined;
       await writeSingleWorkspaceAndUpdateIndex(ws);
 
       const outputDir = path.join(workspacesDir, "..", "videobook", ws.id, "audio");
@@ -745,6 +748,7 @@ export function registerVideobookRoutes(app: Express): void {
             text: utt.text!,
             outputPath,
             dataDir,
+            instruction: utt.emotion || undefined,
             voice: char?.voiceDescription || char?.referenceAudioUrl
               ? {
                   voiceDescription: char?.voiceDescription,
@@ -760,11 +764,15 @@ export function registerVideobookRoutes(app: Express): void {
           successCount++;
         } catch (err) {
           utt.audioStatus = "error";
+          utt.audioError = err instanceof Error ? err.message : String(err);
         }
       }
 
       scene.audioDuration = totalDuration;
       scene.audioStatus = successCount > 0 ? "ready" : "error";
+      if (successCount < speechUtts.length) {
+        scene.audioError = `${speechUtts.length - successCount} 条台词生成失败`;
+      }
       ws.updatedAt = nowISO();
       await writeSingleWorkspaceAndUpdateIndex(ws);
       res.json({ scene, success: successCount, total: speechUtts.length, totalDuration });
@@ -1230,6 +1238,9 @@ JSON结构：{"utterances":[{"kind":"dialogue|voiceover|sfx","characterId":"角�
       }
 
       scene.utterances = utterances;
+      scene.audioStatus = "pending";
+      scene.audioUrl = null;
+      scene.audioDuration = undefined;
       ws.updatedAt = nowISO();
       await writeSingleWorkspaceAndUpdateIndex(ws);
       res.json({ utterances });

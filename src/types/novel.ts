@@ -666,6 +666,7 @@ export interface VideobookUtterance {
   audioUrl?: string;
   audioDuration?: number;
   audioStatus: "pending" | "generating" | "ready" | "error" | "skipped";
+  audioError?: string;
 }
 
 export interface VideobookScene {

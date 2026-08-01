@@ -13,34 +13,36 @@ export type SynthesizeTtsParams = {
     voiceDescription?: string;
     referenceAudioUrl?: string;
   };
+  instruction?: string;
   dataDir: string;
 };
 
 export async function synthesizeTts(params: SynthesizeTtsParams): Promise<void> {
-  const { text, outputPath, voice, dataDir } = params;
+  const { text, outputPath, voice, instruction, dataDir } = params;
   const provider = await createProviderFromRequest(dataDir);
 
   const dir = path.dirname(outputPath);
   await mkdir(dir, { recursive: true });
 
+  const defaultInstruction = "请用自然流畅的语气朗读";
   let result;
   if (voice?.referenceAudioUrl) {
     result = await provider.voiceClone({
       text,
       referenceAudioDataUrl: voice.referenceAudioUrl,
-      instruction: "请用自然流畅的语气朗读",
+      instruction: instruction || defaultInstruction,
     });
   } else if (voice?.voiceDescription) {
     result = await provider.voiceDesign({
       text,
       voiceDescription: voice.voiceDescription,
-      instruction: "请用自然流畅的语气朗读",
+      instruction: instruction || defaultInstruction,
     });
   } else {
     result = await provider.synthesize({
       text,
       voice: "default",
-      instruction: "请用自然流畅的语气朗读",
+      instruction: instruction || defaultInstruction,
     });
   }
 
