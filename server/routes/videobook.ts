@@ -822,6 +822,73 @@ export function registerVideobookRoutes(app: Express): void {
     } catch (error) { next(error); }
   });
 
+  // 逐条 utterance 音频混流到场景视频：
+  // - BGM 取自视频自带音轨（ComfyUI Sulphur 模型嵌入），volume=0.35 降低响度
+  // - 台词/旁白按数组顺序依次播放（adelay 累计偏移），volume=1.4
+  // - 音效按累计偏移播放，volume=1.0（不触发 ducking）
+  // - 台词/旁白播放期间对 BGM 做 sidechain ducking
+  async function mixUtterancesWithVideo(params: {
+    videoPath: string;
+    utterances: VideobookUtterance[];
+    outputPath: string;
+  }): Promise<void> {
+    const { videoPath, utterances, outputPath } = params;
+    const inputs: string[] = ["-i", videoPath];
+    const filters: string[] = [];
+    const speechLabels: string[] = [];
+    const sfxLabels: string[] = [];
+    let cumulativeMs = 0;
+
+    utterances.forEach((utt, idx) => {
+      const inIdx = idx + 1;
+      inputs.push("-i", utt.audioUrl!);
+      const delayMs = Math.max(0, Math.round(cumulativeMs));
+      const isSpeech = utt.kind === "dialogue" || utt.kind === "voiceover";
+      const volume = isSpeech ? 1.4 : 1.0;
+      const label = `utt${inIdx}`;
+      filters.push(
+        `[${inIdx}:a]aresample=48000,aformat=channel_layouts=stereo,adelay=${delayMs}|${delayMs},volume=${volume}[${label}]`
+      );
+      if (isSpeech) {
+        speechLabels.push(label);
+      } else {
+        sfxLabels.push(label);
+      }
+      if (utt.audioDuration && utt.audioDuration > 0) {
+        cumulativeMs += utt.audioDuration * 1000;
+      }
+    });
+
+    filters.push("[0:a]volume=0.35[bgm]");
+
+    const finalInputs: string[] = ["[bgm]"];
+    if (speechLabels.length > 0) {
+      const speechLabel = speechLabels.length === 1 ? speechLabels[0] : "speech";
+      if (speechLabels.length > 1) {
+        filters.push(`[${speechLabels.join("][")}]amix=inputs=${speechLabels.length}:normalize=0[speech]`);
+      }
+      filters.push(`[bgm][${speechLabel}]sidechaincompress=threshold=0.05:ratio=20:attack=20:release=400[bgmduck]`);
+      finalInputs[0] = "[bgmduck]";
+      finalInputs.push(`[${speechLabel}]`);
+    }
+    for (const label of sfxLabels) finalInputs.push(`[${label}]`);
+
+    filters.push(`[${finalInputs.join("][")}]amix=inputs=${finalInputs.length}:duration=first:normalize=0[a]`);
+
+    const ffArgs = [
+      ...inputs,
+      "-filter_complex",
+      filters.join(";"),
+      "-map", "0:v",
+      "-map", "[a]",
+      "-c:v", "copy",
+      "-c:a", "aac",
+      "-b:a", "192k",
+      "-y", outputPath,
+    ];
+    await execFileAsync("ffmpeg", ffArgs);
+  }
+
   app.post("/api/videobook/:id/render", async (req, res, next) => {
     try {
       const ws = await readVideobookOr404(req.params.id);
@@ -916,27 +983,42 @@ export function registerVideobookRoutes(app: Express): void {
         const sceneClips: string[] = [];
         for (const scene of scenes) {
           if (format === "video" && scene.videoUrl) {
-            const hasTtsAudio = scene.audioUrl && (scene.audioSource || ws.defaultAudioSource || "tts") === "tts";
-            if (hasTtsAudio) {
-              const mixedPath = path.join(outputDir, `mixed_${scene.id}.mp4`);
-              const ffArgs = [
-                "-i", scene.videoUrl,
-                "-i", scene.audioUrl!,
-                "-filter_complex",
-                "[0:a]volume=0.4[bgm];[1:a]volume=1.5[voice];[bgm][voice]amix=inputs=2:duration=first[a]",
-                "-map", "0:v",
-                "-map", "[a]",
-                "-c:v", "copy",
-                "-y", mixedPath,
-              ];
+            const utteranceAudios = (scene.utterances || []).filter((u) => u.audioUrl && u.audioUrl.trim());
+            if (utteranceAudios.length > 0) {
+              const mixedPath = path.join(outputDir, `scene_${scene.id}_mixed.mp4`);
               try {
-                await execFileAsync("ffmpeg", ffArgs);
+                await mixUtterancesWithVideo({
+                  videoPath: scene.videoUrl,
+                  utterances: utteranceAudios,
+                  outputPath: mixedPath,
+                });
                 sceneClips.push(mixedPath);
               } catch {
                 sceneClips.push(scene.videoUrl);
               }
             } else {
-              sceneClips.push(scene.videoUrl);
+              const hasTtsAudio = scene.audioUrl && (scene.audioSource || ws.defaultAudioSource || "tts") === "tts";
+              if (hasTtsAudio) {
+                const mixedPath = path.join(outputDir, `mixed_${scene.id}.mp4`);
+                const ffArgs = [
+                  "-i", scene.videoUrl,
+                  "-i", scene.audioUrl!,
+                  "-filter_complex",
+                  "[0:a]volume=0.4[bgm];[1:a]volume=1.5[voice];[bgm][voice]amix=inputs=2:duration=first[a]",
+                  "-map", "0:v",
+                  "-map", "[a]",
+                  "-c:v", "copy",
+                  "-y", mixedPath,
+                ];
+                try {
+                  await execFileAsync("ffmpeg", ffArgs);
+                  sceneClips.push(mixedPath);
+                } catch {
+                  sceneClips.push(scene.videoUrl);
+                }
+              } else {
+                sceneClips.push(scene.videoUrl);
+              }
             }
           } else if (scene.imageUrl) {
             const imageClip = path.join(outputDir, `clip_${scene.id}.mp4`);
