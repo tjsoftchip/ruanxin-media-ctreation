@@ -1,6 +1,6 @@
-import { useState } from "react";
-import { Plus, Trash2, GripVertical, Sparkles } from "lucide-react";
-import type { StoredVideobookWorkspace, VideobookScene, VideobookAudioSource } from "../../types/novel";
+import { useState, type CSSProperties } from "react";
+import { Plus, Trash2, GripVertical, Sparkles, AudioLines, MessageSquare } from "lucide-react";
+import type { StoredVideobookWorkspace, VideobookScene, VideobookAudioSource, VideobookUtterance, VideobookUtteranceKind } from "../../types/novel";
 
 interface StepScenesProps {
   workspace: StoredVideobookWorkspace;
@@ -110,7 +110,78 @@ export default function StepScenes({ workspace, onUpdate }: StepScenesProps) {
     }
   }
 
+  function makeUtteranceId(): string {
+    return `utt-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  }
+
+  function addUtterance(sceneId: string, kind: VideobookUtteranceKind) {
+    const scenes = workspace.scenes.map((s) => {
+      if (s.id !== sceneId) return s;
+      const newUtt: VideobookUtterance = {
+        id: makeUtteranceId(),
+        kind,
+        text: "",
+        emotion: "",
+        audioStatus: "pending",
+      };
+      return { ...s, utterances: [...(s.utterances || []), newUtt] };
+    });
+    onUpdate({ scenes });
+  }
+
+  function updateUtterance(sceneId: string, uttId: string, patch: Partial<VideobookUtterance>) {
+    const scenes = workspace.scenes.map((s) => {
+      if (s.id !== sceneId) return s;
+      return {
+        ...s,
+        utterances: (s.utterances || []).map((u) => u.id === uttId ? { ...u, ...patch } : u),
+      };
+    });
+    onUpdate({ scenes });
+  }
+
+  function deleteUtterance(sceneId: string, uttId: string) {
+    const scenes = workspace.scenes.map((s) => {
+      if (s.id !== sceneId) return s;
+      return { ...s, utterances: (s.utterances || []).filter((u) => u.id !== uttId) };
+    });
+    onUpdate({ scenes });
+  }
+
+  function sceneDuration(scene: VideobookScene): number {
+    return (scene.utterances || [])
+      .filter((u) => u.audioDuration !== undefined)
+      .reduce((sum, u) => sum + (u.audioDuration || 0), 0);
+  }
+
+  async function aiGenerateScript(sceneId: string) {
+    setAiLoading(`${sceneId}:script`);
+    try {
+      const res = await fetch(`/api/videobook/${workspace.id}/scenes/${sceneId}/ai-script`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      if (!res.ok) throw new Error("AI 台词生成失败");
+      const utterances: VideobookUtterance[] = await res.json();
+      onUpdate({
+        scenes: workspace.scenes.map((s) => s.id === sceneId ? { ...s, utterances } : s),
+      });
+    } catch (e) {
+      alert(e instanceof Error ? e.message : "AI 台词生成失败");
+    } finally {
+      setAiLoading(null);
+    }
+  }
+
   const labelMap: Record<string, string> = { describe: "优化描述", t2i: "生图提示词", i2v: "运动提示词" };
+  const kindLabelMap: Record<VideobookUtteranceKind, string> = { dialogue: "台词", voiceover: "旁白", sfx: "音效" };
+  const kindColorMap: Record<VideobookUtteranceKind, string> = { dialogue: "#4ade80", voiceover: "#c5a45d", sfx: "#60a5fa" };
+  const smallBtnStyle: CSSProperties = {
+    padding: "2px 8px", fontSize: 11, cursor: "pointer",
+    border: "1px solid rgba(197,164,93,0.3)", color: "#c5a45d",
+    background: "transparent", borderRadius: 4,
+    display: "inline-flex", alignItems: "center", gap: 4,
+  };
 
   return (
     <div>
@@ -195,6 +266,89 @@ export default function StepScenes({ workspace, onUpdate }: StepScenesProps) {
                   {workspace.characters.length === 0 && (
                     <div className="videobook-text-muted">暂无可选角色，请先在"角色"步骤添加角色</div>
                   )}
+                </div>
+
+                {/* 台词编辑器 */}
+                <div style={{ marginTop: 8, paddingTop: 8, borderTop: "1px solid rgba(197,164,93,0.12)" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 4, marginBottom: 4, flexWrap: "wrap" }}>
+                    <span style={{ color: "#f2ead5", fontSize: 11, fontWeight: 500, display: "inline-flex", alignItems: "center", gap: 4 }}>
+                      <MessageSquare size={11} color="#c5a45d" /> 台词 ({(scene.utterances || []).length})
+                    </span>
+                    <button type="button"
+                      onClick={() => void aiGenerateScript(scene.id)}
+                      disabled={aiLoading === `${scene.id}:script`}
+                      style={{ ...smallBtnStyle, opacity: aiLoading === `${scene.id}:script` ? 0.5 : 1 }}>
+                      <Sparkles size={10} />
+                      {aiLoading === `${scene.id}:script` ? "..." : "AI生成"}
+                    </button>
+                    <span style={{ flex: 1 }} />
+                    <button type="button" style={smallBtnStyle} onClick={() => addUtterance(scene.id, "dialogue")}>
+                      <MessageSquare size={10} /> +台词
+                    </button>
+                    <button type="button" style={smallBtnStyle} onClick={() => addUtterance(scene.id, "voiceover")}>
+                      <AudioLines size={10} /> +旁白
+                    </button>
+                    <button type="button" style={smallBtnStyle} onClick={() => addUtterance(scene.id, "sfx")}>
+                      <Plus size={10} /> +音效
+                    </button>
+                  </div>
+
+                  {(scene.utterances || []).map((utt) => (
+                    <div key={utt.id} style={{ display: "flex", alignItems: "center", gap: 4, marginTop: 4 }}>
+                      <span style={{
+                        fontSize: 10, padding: "1px 5px", borderRadius: 3, whiteSpace: "nowrap",
+                        color: kindColorMap[utt.kind],
+                        border: `1px solid ${kindColorMap[utt.kind]}`,
+                        background: `${kindColorMap[utt.kind]}1a`,
+                      }}>
+                        {kindLabelMap[utt.kind]}
+                      </span>
+                      {utt.kind === "sfx" ? (
+                        <input
+                          value={utt.description || ""}
+                          onChange={(e) => updateUtterance(scene.id, utt.id, { description: e.target.value })}
+                          className="videobook-input"
+                          style={{ flex: 1, fontSize: 11, padding: "3px 6px" }}
+                          placeholder="音效描述" />
+                      ) : (
+                        <>
+                          <select
+                            value={utt.characterId || ""}
+                            onChange={(e) => updateUtterance(scene.id, utt.id, { characterId: e.target.value || undefined })}
+                            className="videobook-input"
+                            style={{ width: 96, fontSize: 11, padding: "3px 6px", cursor: "pointer" }}>
+                            <option value="">{utt.kind === "voiceover" ? "旁白" : "角色"}</option>
+                            {workspace.characters.map((ch) => (
+                              <option key={ch.id} value={ch.id}>{ch.name}</option>
+                            ))}
+                          </select>
+                          <input
+                            value={utt.text || ""}
+                            onChange={(e) => updateUtterance(scene.id, utt.id, { text: e.target.value })}
+                            className="videobook-input"
+                            style={{ flex: 1, fontSize: 11, padding: "3px 6px" }}
+                            placeholder={utt.kind === "dialogue" ? "台词内容" : "旁白内容"} />
+                          <input
+                            value={utt.emotion || ""}
+                            onChange={(e) => updateUtterance(scene.id, utt.id, { emotion: e.target.value })}
+                            className="videobook-input"
+                            style={{ width: 72, fontSize: 11, padding: "3px 6px" }}
+                            placeholder="情感" />
+                        </>
+                      )}
+                      <button type="button"
+                        onClick={() => deleteUtterance(scene.id, utt.id)}
+                        style={{ padding: 2, border: "none", cursor: "pointer", background: "transparent", color: "#ef4444", display: "inline-flex" }}>
+                        <Trash2 size={11} />
+                      </button>
+                    </div>
+                  ))}
+                  {(scene.utterances || []).length === 0 && (
+                    <div className="videobook-text-muted" style={{ fontSize: 10 }}>暂无台词，可点击右上角按钮添加</div>
+                  )}
+                  <div className="videobook-text-muted" style={{ fontSize: 10, marginTop: 4 }}>
+                    预估台词时长: {sceneDuration(scene).toFixed(1)}s
+                  </div>
                 </div>
 
                 {/* AI 操作按钮 */}
