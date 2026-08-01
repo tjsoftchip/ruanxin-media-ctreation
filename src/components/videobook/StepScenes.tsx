@@ -155,6 +155,7 @@ export default function StepScenes({ workspace, onUpdate }: StepScenesProps) {
   }
 
   async function aiGenerateScript(sceneId: string) {
+    if (aiLoading) return;
     setAiLoading(`${sceneId}:script`);
     try {
       const res = await fetch(`/api/videobook/${workspace.id}/scenes/${sceneId}/ai-script`, {
@@ -162,7 +163,8 @@ export default function StepScenes({ workspace, onUpdate }: StepScenesProps) {
         body: JSON.stringify({}),
       });
       if (!res.ok) throw new Error("AI 台词生成失败");
-      const utterances: VideobookUtterance[] = await res.json();
+      const data = await res.json();
+      const utterances: VideobookUtterance[] = Array.isArray(data) ? data : (data.utterances || []);
       onUpdate({
         scenes: workspace.scenes.map((s) => s.id === sceneId ? { ...s, utterances } : s),
       });
@@ -276,8 +278,8 @@ export default function StepScenes({ workspace, onUpdate }: StepScenesProps) {
                     </span>
                     <button type="button"
                       onClick={() => void aiGenerateScript(scene.id)}
-                      disabled={aiLoading === `${scene.id}:script`}
-                      style={{ ...smallBtnStyle, opacity: aiLoading === `${scene.id}:script` ? 0.5 : 1 }}>
+                      disabled={aiLoading !== null}
+                      style={{ ...smallBtnStyle, opacity: aiLoading !== null ? 0.5 : 1 }}>
                       <Sparkles size={10} />
                       {aiLoading === `${scene.id}:script` ? "..." : "AI生成"}
                     </button>
