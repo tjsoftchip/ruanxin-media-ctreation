@@ -3,7 +3,7 @@ import path from "node:path";
 import { addWorkspaceToIndex, readSingleWorkspace, workspacesDir, dataDir, writeSingleWorkspaceAndUpdateIndex, normalizeStoredWorkspace, readStoredSettings } from "../services/storage.js";
 import { createId } from "../services/fs.js";
 import { resolveWorkspaceAudioUrls } from "../services/audio.js";
-import type { VideobookScene, VideobookCharacter, VideobookEpisode, VideobookAudioSource, StoredVideobookWorkspace, NovelProject, StoredWorkspace, NovelCharacter } from "../types.js";
+import type { VideobookScene, VideobookCharacter, VideobookEpisode, VideobookAudioSource, StoredVideobookWorkspace, NovelProject, StoredWorkspace, NovelCharacter, VideobookUtterance, VideobookUtteranceKind } from "../types.js";
 import { getComfyUIBackend } from "../comfyui/comfyui-backend.js";
 import { ComfyUIClient } from "../comfyui/client.js";
 import { createTask, listTasks, updateTask, getNextPendingTaskSync } from "../services/task-queue.js";
@@ -1108,6 +1108,64 @@ ${characterList}`;
       ws.updatedAt = nowISO();
       await writeSingleWorkspaceAndUpdateIndex(ws);
       res.json(ws.scenes[idx]);
+    } catch (error) { next(error); }
+  });
+
+  app.post("/api/videobook/:id/scenes/:sceneId/ai-script", async (req, res, next) => {
+    try {
+      const ws = await readVideobookOr404(req.params.id);
+      const idx = ws.scenes.findIndex((s) => s.id === req.params.sceneId);
+      if (idx < 0) { res.status(404).json({ error: "场景不存在。" }); return; }
+      const scene = ws.scenes[idx];
+
+      const characterList = ws.characters.map((c) => `${c.name}${c.description ? `（${c.description.slice(0, 50)}）` : ""}`).join("\n");
+      const sceneCharacters = (scene.characterIds || [])
+        .map((cid) => ws.characters.find((c) => c.id === cid)?.name)
+        .filter(Boolean)
+        .join("、");
+
+      const prompt = `你是一位专业的漫剧编剧。请根据场景描述和角色信息，为这个漫剧场景编写台词脚本。
+
+场景标题：${scene.title}
+场景描述：${scene.scenePrompt}
+出场角色：${sceneCharacters || "无特定角色"}
+
+角色信息：
+${characterList}
+
+要求：
+1. 漫剧以画面叙事为主，对白应简洁自然，避免大段独白
+2. 台词要符合角色性格和情境
+3. 旁白只在画面无法表达时使用，且应简短
+4. 音效描述要具体（如"脚步声由远及近"），音效不是必须的
+5. 对话条数控制在 1-5 条，旁白最多 1 条
+6. characterId 填角色名称，必须来自"出场角色"或"角色信息"列表
+
+只输出严格JSON，不要Markdown，不要解释。
+JSON结构：{"utterances":[{"kind":"dialogue|voiceover|sfx","characterId":"角色名或空","text":"台词文本","emotion":"情绪","description":"音效描述（仅sfx需要）"}]}`;
+
+      const response = await callLLM("你是一个专业的漫剧编剧，擅长编写简洁的对白和旁白。", prompt);
+      const parsed = JSON.parse(response.replace(/```json|```/g, "").trim());
+
+      const utterances: VideobookUtterance[] = (parsed.utterances || []).map((u: Record<string, unknown>) => {
+        const kind = String(u.kind || "dialogue");
+        const charName = String(u.characterId || "");
+        const char = ws.characters.find((c) => c.name === charName);
+        return {
+          id: `utt-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+          kind: (kind === "voiceover" || kind === "sfx" ? kind : "dialogue") as VideobookUtteranceKind,
+          characterId: char ? char.id : undefined,
+          text: String(u.text || ""),
+          emotion: String(u.emotion || ""),
+          description: String(u.description || ""),
+          audioStatus: "pending",
+        };
+      });
+
+      scene.utterances = utterances;
+      ws.updatedAt = nowISO();
+      await writeSingleWorkspaceAndUpdateIndex(ws);
+      res.json({ utterances });
     } catch (error) { next(error); }
   });
 

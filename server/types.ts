@@ -199,6 +199,8 @@ import type {
   VideobookCostume,
   VideobookSceneCharacterEntry,
   VideobookAudioSource,
+  VideobookUtterance,
+  VideobookUtteranceKind,
   VideobookStatus,
   StoredVideobookWorkspace,
 } from "../src/types/novel";
@@ -221,6 +223,8 @@ export type {
   VideobookCostume,
   VideobookSceneCharacterEntry,
   VideobookAudioSource,
+  VideobookUtterance,
+  VideobookUtteranceKind,
   VideobookStatus,
   StoredVideobookWorkspace,
 };
