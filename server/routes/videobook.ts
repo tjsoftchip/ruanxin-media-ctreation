@@ -1133,6 +1133,9 @@ ${characterList}`;
 角色信息：
 ${characterList}
 
+小说原文：
+${scene.novelText || "无"}
+
 要求：
 1. 漫剧以画面叙事为主，对白应简洁自然，避免大段独白
 2. 台词要符合角色性格和情境
@@ -1140,17 +1143,29 @@ ${characterList}
 4. 音效描述要具体（如"脚步声由远及近"），音效不是必须的
 5. 对话条数控制在 1-5 条，旁白最多 1 条
 6. characterId 填角色名称，必须来自"出场角色"或"角色信息"列表
+7. 可参考小说原文中的对白，但应根据画面重新编写简洁的台词
 
 只输出严格JSON，不要Markdown，不要解释。
 JSON结构：{"utterances":[{"kind":"dialogue|voiceover|sfx","characterId":"角色名或空","text":"台词文本","emotion":"情绪","description":"音效描述（仅sfx需要）"}]}`;
 
       const response = await callLLM("你是一个专业的漫剧编剧，擅长编写简洁的对白和旁白。", prompt);
-      const parsed = JSON.parse(response.replace(/```json|```/g, "").trim());
+      let parsed: { utterances?: Array<Record<string, unknown>> };
+      try {
+        parsed = JSON.parse(response.replace(/```json|```/g, "").trim());
+      } catch {
+        res.status(502).json({ error: "AI 返回了无法解析的内容，请重试。" });
+        return;
+      }
 
-      const utterances: VideobookUtterance[] = (parsed.utterances || []).map((u: Record<string, unknown>) => {
+      if (!Array.isArray(parsed.utterances) || parsed.utterances.length === 0) {
+        res.status(400).json({ error: "AI 未生成任何台词，请重试或手动添加。" });
+        return;
+      }
+
+      const utterances: VideobookUtterance[] = (parsed.utterances || []).map((u): VideobookUtterance => {
         const kind = String(u.kind || "dialogue");
         const charName = String(u.characterId || "");
-        const char = ws.characters.find((c) => c.name === charName);
+        const char = ws.characters.find((c) => c.name.trim().toLowerCase() === charName.trim().toLowerCase());
         return {
           id: `utt-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
           kind: (kind === "voiceover" || kind === "sfx" ? kind : "dialogue") as VideobookUtteranceKind,
@@ -1160,7 +1175,15 @@ JSON结构：{"utterances":[{"kind":"dialogue|voiceover|sfx","characterId":"角�
           description: String(u.description || ""),
           audioStatus: "pending",
         };
+      }).filter((u: VideobookUtterance) => {
+        if (u.kind === "dialogue" || u.kind === "voiceover") return Boolean(u.text && u.text.trim());
+        return true;
       });
+
+      if (utterances.length === 0) {
+        res.status(400).json({ error: "AI 未生成任何台词，请重试或手动添加。" });
+        return;
+      }
 
       scene.utterances = utterances;
       ws.updatedAt = nowISO();
