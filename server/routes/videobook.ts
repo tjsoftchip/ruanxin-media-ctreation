@@ -868,17 +868,21 @@ export function registerVideobookRoutes(app: Express): void {
   }): Promise<void> {
     const { videoPath, utterances, outputPath } = params;
 
+    const used = utterances.filter(
+      (u): u is VideobookUtterance & { audioUrl: string } => !!u.audioUrl && !!u.audioUrl.trim()
+    );
+
     const offsetsMs: number[] = [];
-    {
-      let cumulativeMs = 0;
-      for (const utt of utterances) {
-        offsetsMs.push(cumulativeMs);
-        cumulativeMs += (await probeAudioDuration(utt.audioUrl!)) * 1000;
-      }
+    let cumulativeMs = 0;
+    for (const utt of used) {
+      offsetsMs.push(cumulativeMs);
+      cumulativeMs += (await probeAudioDuration(utt.audioUrl)) * 1000;
     }
+    const totalUtteranceSeconds = cumulativeMs / 1000;
 
     const hasVideoAudio = await videoHasAudioStream(videoPath);
-    const videoDuration = await probeMediaDuration(videoPath, 30);
+    const videoDuration = await probeMediaDuration(videoPath, Math.max(30, totalUtteranceSeconds));
+    const audioTarget = Math.max(videoDuration, totalUtteranceSeconds);
 
     const inputs: string[] = [];
     let videoInputIdx = 0;
@@ -887,7 +891,7 @@ export function registerVideobookRoutes(app: Express): void {
     } else {
       inputs.push(
         "-f", "lavfi",
-        "-t", String(videoDuration),
+        "-t", String(audioTarget),
         "-i", "anullsrc=channel_layout=stereo:sample_rate=48000",
       );
     }
@@ -896,9 +900,9 @@ export function registerVideobookRoutes(app: Express): void {
     const speechLabels: string[] = [];
     const sfxLabels: string[] = [];
 
-    utterances.forEach((utt, idx) => {
+    used.forEach((utt, idx) => {
       const inIdx = idx + 1;
-      inputs.push("-i", utt.audioUrl!);
+      inputs.push("-i", utt.audioUrl);
       const delayMs = Math.max(0, Math.round(offsetsMs[idx]));
       const isSpeech = utt.kind === "dialogue" || utt.kind === "voiceover";
       const volume = isSpeech ? 1.4 : 1.0;
@@ -914,21 +918,24 @@ export function registerVideobookRoutes(app: Express): void {
     });
 
     if (!hasVideoAudio) {
-      videoInputIdx = 1 + utterances.length;
+      videoInputIdx = 1 + used.length;
       inputs.push("-i", videoPath);
     }
 
     filters.push("[0:a]aresample=48000,aformat=channel_layouts=stereo,volume=0.35[bgm]");
 
-    const finalInputs: string[] = ["[bgm]"];
+    const finalInputs: string[] = [];
     if (speechLabels.length > 0) {
       const speechLabel = speechLabels.length === 1 ? speechLabels[0] : "speech";
       if (speechLabels.length > 1) {
         filters.push(`[${speechLabels.join("][")}]amix=inputs=${speechLabels.length}:normalize=0[speech]`);
       }
-      filters.push(`[bgm][${speechLabel}]sidechaincompress=threshold=0.05:ratio=20:attack=20:release=400[bgmduck]`);
-      finalInputs[0] = "[bgmduck]";
-      finalInputs.push(`[${speechLabel}]`);
+      filters.push(`[${speechLabel}]asplit=2[side][main]`);
+      filters.push(`[bgm][side]sidechaincompress=threshold=0.05:ratio=20:attack=20:release=400[bgmduck]`);
+      filters.push(`[bgmduck]apad=whole_dur=${audioTarget.toFixed(3)}[bgmpad]`);
+      finalInputs.push("[bgmpad]", "[main]");
+    } else {
+      finalInputs.push("[bgm]");
     }
     for (const label of sfxLabels) finalInputs.push(`[${label}]`);
 
@@ -1052,7 +1059,8 @@ export function registerVideobookRoutes(app: Express): void {
                   outputPath: mixedPath,
                 });
                 sceneClips.push(mixedPath);
-              } catch {
+              } catch (err) {
+                console.warn("mixUtterancesWithVideo 失败，使用原始视频:", err);
                 sceneClips.push(scene.videoUrl);
               }
             } else {
