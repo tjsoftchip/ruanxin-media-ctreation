@@ -738,6 +738,8 @@ export type StoredVideobookWorkspace = {
   defaultAudioSource?: VideobookAudioSource;
   audioSource?: VideobookAudioSource;
   comfyuiUrl: string;
+  workflowId?: string;
+  enableSfx?: boolean;
   status: VideobookStatus;
   episodeCount?: number;
   currentEpisode?: number;

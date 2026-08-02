@@ -6,6 +6,7 @@ import { resolveWorkspaceAudioUrls } from "../services/audio.js";
 import type { VideobookScene, VideobookCharacter, VideobookEpisode, VideobookAudioSource, StoredVideobookWorkspace, NovelProject, StoredWorkspace, NovelCharacter, VideobookUtterance, VideobookUtteranceKind } from "../types.js";
 import { getComfyUIBackend } from "../comfyui/comfyui-backend.js";
 import { ComfyUIClient } from "../comfyui/client.js";
+import { getWorkflow, listWorkflows, DEFAULT_WORKFLOW_ID } from "../comfyui/workflows.js";
 import { createTask, listTasks, updateTask, getNextPendingTaskSync } from "../services/task-queue.js";
 import type { Task, TaskType } from "../services/task-queue.js";
 import { composePage, writePagesToPdf } from "../services/comic.js";
@@ -23,10 +24,11 @@ function createSceneId(): string {
 }
 
 function backendForWs(ws: StoredVideobookWorkspace) {
+  const wf = getWorkflow(ws.workflowId);
   return getComfyUIBackend(
     ws.comfyuiUrl,
-    path.join(import.meta.dirname, "../comfyui/templates/t2i_scene_api.json"),
-    path.join(import.meta.dirname, "../comfyui/templates/i2v_video_api.json"),
+    path.join(import.meta.dirname, "../comfyui/templates", wf.imageTemplate || ""),
+    path.join(import.meta.dirname, "../comfyui/templates", wf.videoTemplate || ""),
   );
 }
 
@@ -103,6 +105,8 @@ export function registerVideobookRoutes(app: Express): void {
         characters: [],
         defaultAudioSource: defaultAudioSrc,
         comfyuiUrl: settings.comfyui?.url || "http://127.0.0.1:8188",
+        workflowId: DEFAULT_WORKFLOW_ID,
+        enableSfx: false,
         status: "scenes",
         createdAt: now,
         updatedAt: now,
@@ -128,6 +132,8 @@ export function registerVideobookRoutes(app: Express): void {
         characters: Array.isArray(req.body?.characters) ? req.body.characters : ws.characters,
         defaultAudioSource: req.body?.defaultAudioSource ?? ws.defaultAudioSource,
         comfyuiUrl: String(req.body?.comfyuiUrl ?? ws.comfyuiUrl),
+        workflowId: String(req.body?.workflowId ?? ws.workflowId ?? DEFAULT_WORKFLOW_ID),
+        enableSfx: req.body?.enableSfx === true,
         status: req.body?.status ?? ws.status,
         episodes: Array.isArray(req.body?.episodes) ? req.body.episodes : ws.episodes,
         episodeCount: req.body?.episodeCount ?? ws.episodeCount,
@@ -399,7 +405,7 @@ export function registerVideobookRoutes(app: Express): void {
           prompt,
           outputDir,
           outputName: ws.scenes[idx].id,
-          checkpoint: String(req.body?.checkpoint || process.env.COMFYUI_IMAGE_CHECKPOINT || "laowang_ARCH_MIX_V0.3.safetensors"),
+          checkpoint: String(req.body?.checkpoint || getWorkflow(ws.workflowId).imageCheckpoint || process.env.COMFYUI_IMAGE_CHECKPOINT || "laowang_ARCH_MIX_V0.3.safetensors"),
           referenceImages: refs.length > 0 ? refs : undefined,
         });
 
@@ -468,7 +474,7 @@ export function registerVideobookRoutes(app: Express): void {
             prompt,
             outputDir,
             outputName: sceneId,
-            checkpoint: String(req.body?.checkpoint || process.env.COMFYUI_IMAGE_CHECKPOINT || "laowang_ARCH_MIX_V0.3.safetensors"),
+            checkpoint: String(req.body?.checkpoint || getWorkflow(ws.workflowId).imageCheckpoint || process.env.COMFYUI_IMAGE_CHECKPOINT || "laowang_ARCH_MIX_V0.3.safetensors"),
             referenceImages: refs.length > 0 ? refs : undefined,
           });
           scene.imageUrl = result.imagePath;
@@ -533,7 +539,8 @@ export function registerVideobookRoutes(app: Express): void {
         const backend = backendForWs(ws);
         const prompt = req.body?.prompt || ws.scenes[idx].videoPrompt || ws.scenes[idx].scenePrompt;
         const outputDir = path.join(workspacesDir, "..", "videobook", ws.id, "videos");
-        const videoCheckpoint = String(req.body?.checkpoint || process.env.COMFYUI_VIDEO_CHECKPOINT || "sulphur_dev_fp8mixed.safetensors");
+        const wf = getWorkflow(ws.workflowId);
+        const videoCheckpoint = String(req.body?.checkpoint || wf.videoCheckpoint || process.env.COMFYUI_VIDEO_CHECKPOINT || "sulphur_dev_fp8mixed.safetensors");
         const result = await backend.generateVideo({
           prompt,
           imagePath: ws.scenes[idx].imageUrl!,
@@ -562,7 +569,8 @@ export function registerVideobookRoutes(app: Express): void {
       const sceneIds: string[] = Array.isArray(req.body?.sceneIds)
         ? req.body.sceneIds
         : ws.scenes.filter((s) => s.imageUrl && s.videoStatus !== "ready").map((s) => s.id);
-      const defaultCheckpoint = String(req.body?.checkpoint || process.env.COMFYUI_VIDEO_CHECKPOINT || "sulphur_dev_fp8mixed.safetensors");
+      const wf = getWorkflow(ws.workflowId);
+      const defaultCheckpoint = String(req.body?.checkpoint || wf.videoCheckpoint || process.env.COMFYUI_VIDEO_CHECKPOINT || "sulphur_dev_fp8mixed.safetensors");
 
       for (const sceneId of sceneIds) {
         const idx = ws.scenes.findIndex((s) => s.id === sceneId);

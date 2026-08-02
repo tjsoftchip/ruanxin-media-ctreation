@@ -346,6 +346,8 @@ function normalizeVideobookCharacter(c: Partial<VideobookCharacter>): VideobookC
       episodes: Array.isArray(raw.episodes) ? raw.episodes as VideobookEpisode[] : undefined,
       defaultAudioSource,
       comfyuiUrl: typeof raw.comfyuiUrl === "string" ? raw.comfyuiUrl : "http://127.0.0.1:8188",
+      workflowId: typeof raw.workflowId === "string" ? raw.workflowId : undefined,
+      enableSfx: raw.enableSfx === true,
       status: (raw.status as VideobookStatus) || "scenes",
       episodeCount: typeof raw.episodeCount === "number" ? raw.episodeCount : undefined,
       currentEpisode: typeof raw.currentEpisode === "number" ? raw.currentEpisode : undefined,
