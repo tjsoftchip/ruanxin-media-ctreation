@@ -3,6 +3,7 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createProviderFromRequest } from "../providers/index.js";
+import { MossTtsProvider } from "../providers/moss-tts.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -51,6 +52,33 @@ export async function synthesizeTts(params: SynthesizeTtsParams): Promise<void> 
     await writeFile(outputPath, base64Match[1], "base64");
   } else {
     throw new Error("TTS 返回的音频数据格式异常，非 base64 data URL。");
+  }
+}
+
+export type SynthesizeSfxParams = {
+  description: string;
+  seconds?: number;
+  outputPath: string;
+  dataDir: string;
+};
+
+export async function synthesizeSfx(params: SynthesizeSfxParams): Promise<void> {
+  const { description, seconds, outputPath, dataDir } = params;
+  const provider = await createProviderFromRequest(dataDir);
+  if (!(provider instanceof MossTtsProvider) || typeof provider.synthesizeSfx !== "function") {
+    throw new Error("当前 TTS provider 不支持音效生成，请配置 moss-tts provider");
+  }
+
+  const dir = path.dirname(outputPath);
+  await mkdir(dir, { recursive: true });
+
+  const result = await provider.synthesizeSfx({ description, seconds });
+
+  const base64Match = result.audioDataUrl.match(/^data:[^;]+;base64,(.+)$/);
+  if (base64Match) {
+    await writeFile(outputPath, base64Match[1], "base64");
+  } else {
+    throw new Error("SFX 返回的音频数据格式异常，非 base64 data URL。");
   }
 }
 
