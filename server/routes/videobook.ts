@@ -1963,6 +1963,12 @@ JSON结构：{"utterances":[{"kind":"dialogue|voiceover|sfx","characterId":"角�
     } catch (error) { next(error); }
   });
 
+  app.get("/api/comfyui/workflows", (_req, res, next) => {
+    try {
+      res.json({ workflows: listWorkflows() });
+    } catch (error) { next(error); }
+  });
+
   app.get("/api/comfyui/system-stats", async (req, res, next) => {
     try {
       const url = String(req.query.url || "http://127.0.0.1:8188");
