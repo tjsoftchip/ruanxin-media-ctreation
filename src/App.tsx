@@ -336,6 +336,7 @@ function StudioApp() {
   const [modelsLoading, setModelsLoading] = useState(false);
   const [modelsError, setModelsError] = useState<string | null>(null);
   const [comfyuiUrlInput, setComfyuiUrlInput] = useState("http://127.0.0.1:8188");
+  const [comfyuiWorkflows, setComfyuiWorkflows] = useState<Array<{ id: string; name: string; description: string; capabilities: { hasNativeAudio: boolean; acceptsDialogueAudio: boolean; hasNativeSfx: boolean } }>>([]);
   const [ttsProviderName, setTtsProviderName] = useState<string>(() => localStorage.getItem(TTS_PROVIDER_STORAGE_KEY) || "mimo");
   const [ttsProviderBaseUrl, setTtsProviderBaseUrl] = useState("");
   const [ttsProviderModel, setTtsProviderModel] = useState("");
@@ -568,6 +569,14 @@ function StudioApp() {
         if (comfyuiRes.ok) {
           const comfyuiData = await comfyuiRes.json();
           setComfyuiUrlInput(comfyuiData.url || "http://127.0.0.1:8188");
+        }
+      } catch { /* ignore */ }
+
+      try {
+        const wfRes = await fetch("/api/comfyui/workflows");
+        if (wfRes.ok) {
+          const wfData = await wfRes.json();
+          setComfyuiWorkflows(wfData.workflows || []);
         }
       } catch { /* ignore */ }
     } catch (error) {
@@ -1817,6 +1826,22 @@ function StudioApp() {
                   <p style={{ fontSize: 11, color: "#888" }}>
                     保存后新建漫剧工作区将默认使用此地址。已有工作区需在各工作区中单独修改。
                   </p>
+                  {comfyuiWorkflows.length > 0 && (
+                    <div style={{ marginTop: 12 }}>
+                      <label style={{ color: "#9a937d", fontSize: 12 }}>可用工作流</label>
+                      <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 6 }}>
+                        {comfyuiWorkflows.map((w) => (
+                          <div key={w.id} className="videobook-card" style={{ padding: 8 }}>
+                            <div style={{ color: "#f2ead5", fontSize: 13 }}>{w.name}</div>
+                            <div style={{ color: "#9a937d", fontSize: 11 }}>{w.description}</div>
+                            <div style={{ color: "#9a937d", fontSize: 11 }}>
+                              能力: {w.capabilities.hasNativeAudio ? "自带音轨 " : ""}{w.capabilities.hasNativeSfx ? "原生音效 " : ""}{w.capabilities.acceptsDialogueAudio ? "可注入台词" : ""}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               ) : settingsTab === "tts" ? (
                 <>
