@@ -1,6 +1,6 @@
 import { mkdir, writeFile, unlink } from "node:fs/promises";
 import path from "node:path";
-import { TtsProvider, type VoiceDesignParams, type VoiceCloneParams, type SynthesizeParams, type AudioResult } from "./types";
+import { TtsProvider, type VoiceDesignParams, type VoiceCloneParams, type SynthesizeParams, type SynthesizeSfxParams, type AudioResult } from "./types";
 
 export type MossTtsConfig = {
   baseUrl: string;
@@ -140,6 +140,38 @@ export class MossTtsProvider implements TtsProvider {
       instruction: params.instruction,
       responseFormat: params.format,
     });
+  }
+
+  async synthesizeSfx(params: SynthesizeSfxParams): Promise<AudioResult> {
+    const { description, seconds, steps, cfgScale, sigmaShift, seed } = params;
+    const base = this.config.baseUrl.replace(/\/$/, "");
+    const url = `${base}/v1/audio/speech`;
+    const body: Record<string, unknown> = {
+      model: "moss-sfx",
+      input: description,
+      response_format: "wav",
+      seconds: seconds ?? 5.0,
+      steps: steps ?? 25,
+      cfg_scale: cfgScale ?? 4.0,
+      sigma_shift: sigmaShift ?? 5.0,
+      seed: seed ?? 0,
+    };
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!response.ok) {
+      const text = await response.text();
+      throw new Error(`MOSS-SFX 请求失败 (HTTP ${response.status}): ${text.slice(0, 500)}`);
+    }
+    const buffer = Buffer.from(await response.arrayBuffer());
+    const base64 = buffer.toString("base64");
+    const durationMs = response.headers.get("X-Duration-Sec");
+    return {
+      audioDataUrl: `data:audio/wav;base64,${base64}`,
+      durationMs: durationMs ? Math.round(parseFloat(durationMs) * 1000) : undefined,
+    };
   }
 
   /** Clean up temp reference audio files */

@@ -1,4 +1,4 @@
-import { TtsProvider, type VoiceDesignParams, type VoiceCloneParams, type SynthesizeParams, type AudioResult } from "./types";
+import { TtsProvider, type VoiceDesignParams, type VoiceCloneParams, type SynthesizeParams, type SynthesizeSfxParams, type AudioResult } from "./types";
 
 const MIMO_MODELS = {
   voiceDesign: "mimo-v2.5-tts-voicedesign",
@@ -118,5 +118,9 @@ export class MimoTtsProvider implements TtsProvider {
       instruction: params.instruction,
       format: params.format,
     });
+  }
+
+  async synthesizeSfx(_params: SynthesizeSfxParams): Promise<AudioResult> {
+    throw new Error("当前 TTS provider (mimo) 不支持音效生成，请使用 moss-tts");
   }
 }
