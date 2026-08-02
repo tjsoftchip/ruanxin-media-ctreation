@@ -688,6 +688,7 @@ export function registerVideobookRoutes(app: Express): void {
       if (idx < 0) { res.status(404).json({ error: "场景不存在。" }); return; }
 
       const scene = ws.scenes[idx];
+      const wf = getWorkflow(ws.workflowId);
       const audioSrc = scene.audioSource || ws.defaultAudioSource || "tts";
 
       if (audioSrc !== "tts") {
@@ -773,6 +774,41 @@ export function registerVideobookRoutes(app: Express): void {
         } catch (err) {
           utt.audioStatus = "error";
           utt.audioError = err instanceof Error ? err.message : String(err);
+        }
+      }
+
+      const sfxUtts = (scene.utterances || []).filter(
+        (u) => u.kind === "sfx" && u.description && u.description.trim()
+      );
+
+      if (sfxUtts.length > 0 && !wf.capabilities.hasNativeSfx) {
+        if (ws.enableSfx) {
+          const { synthesizeSfx } = await import("../services/tts.js");
+          for (const utt of sfxUtts) {
+            utt.audioStatus = "generating";
+            const outputPath = path.join(outputDir, `${scene.id}_${utt.id}_sfx.wav`);
+            try {
+              await synthesizeSfx({
+                description: utt.description!.trim(),
+                seconds: 3,
+                outputPath,
+                dataDir,
+              });
+              const duration = await getAudioDuration(outputPath);
+              utt.audioUrl = outputPath;
+              utt.audioDuration = duration;
+              utt.audioStatus = "ready";
+            } catch (err) {
+              utt.audioStatus = "error";
+              utt.audioError = err instanceof Error ? err.message : String(err);
+            }
+          }
+        } else {
+          for (const utt of sfxUtts) {
+            utt.audioStatus = "skipped";
+            utt.audioUrl = undefined;
+            utt.audioDuration = undefined;
+          }
         }
       }
 
