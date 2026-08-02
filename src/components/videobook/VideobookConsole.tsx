@@ -24,6 +24,13 @@ interface VideobookConsoleProps {
   onSave: () => void;
 }
 
+interface WorkflowOption {
+  id: string;
+  name: string;
+  description: string;
+  capabilities: { hasNativeAudio: boolean; acceptsDialogueAudio: boolean; hasNativeSfx: boolean };
+}
+
 const STEPS = [
   { key: 0, label: "导入", icon: Upload },
   { key: 1, label: "场景", icon: List },
@@ -40,7 +47,15 @@ export default function VideobookConsole({ workspace, onPatch, onSave }: Videobo
   const [saving, setSaving] = useState(false);
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [pipelineRunning, setPipelineRunning] = useState(false);
+  const [workflows, setWorkflows] = useState<WorkflowOption[]>([]);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  useEffect(() => {
+    fetch("/api/comfyui/workflows")
+      .then((r) => r.json())
+      .then((d) => setWorkflows(d.workflows || []))
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     pollRef.current = setInterval(async () => {
@@ -96,6 +111,30 @@ export default function VideobookConsole({ workspace, onPatch, onSave }: Videobo
         <span className="stats">
           {workspace.scenes.length} 场景 · {workspace.characters.length} 角色
         </span>
+        <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap", marginLeft: 8 }}>
+          <label className="videobook-text-muted" style={{ fontSize: 12 }}>
+            生成工作流:
+            <select
+              value={workspace.workflowId || "sulphur2"}
+              onChange={(e) => handleUpdate({ workflowId: e.target.value })}
+              className="videobook-input"
+              style={{ marginLeft: 6 }}
+            >
+              {workflows.length === 0 && <option value="sulphur2">sulphur2</option>}
+              {workflows.map((w) => (
+                <option key={w.id} value={w.id}>{w.name}</option>
+              ))}
+            </select>
+          </label>
+          <label className="videobook-text-muted" style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 4 }}>
+            <input
+              type="checkbox"
+              checked={!!workspace.enableSfx}
+              onChange={(e) => handleUpdate({ enableSfx: e.target.checked })}
+            />
+            生成音效 (MOSS-SFX)
+          </label>
+        </div>
         {activeTasks.length > 0 && (
           <span className="task-info">
             <Loader2 size={12} className="spin" />

@@ -1273,6 +1273,8 @@ function StudioApp() {
           scenes: activeWorkspace.scenes,
           characters: activeWorkspace.characters,
           status: activeWorkspace.status,
+          workflowId: activeWorkspace.workflowId,
+          enableSfx: activeWorkspace.enableSfx,
           baseUpdatedAt: activeWorkspace.updatedAt
         };
       } else if (activeWorkspace.type === "audiobook") {
