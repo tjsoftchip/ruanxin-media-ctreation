@@ -774,4 +774,30 @@ JSON结构：{"scenes":[{"title":"string","scenePrompt":"string","cameraDirectio
 只输出JSON，不要Markdown：
 {"layout":"single|split-2|grid-4|grid-6","panels":[{"order":1,"composition":"构图说明"}],"readingDirection":"z|vertical"}`,
   },
+  {
+    id: "tpl-vb-ai-script-default",
+    category: "videobook-ai-script",
+    name: "默认台词生成",
+    content: `你是一个漫剧编剧助手。漫剧以画面叙事为主，对白应简洁自然。
+
+场景描述：
+{scenePrompt}
+
+角色列表：
+{characterList}
+
+请为这个场景生成台词脚本。包含对话、旁白和音效。
+输出 JSON 数组，每项格式：
+{ "kind": "dialogue"|"voiceover"|"sfx", "characterId": "角色名", "text": "台词", "emotion": "情绪", "description": "描述（音效用）" }`,
+  },
+  {
+    id: "tpl-vb-ai-voiceover-default",
+    category: "videobook-ai-voiceover",
+    name: "默认旁白生成",
+    content: `为以下场景生成旁白（画外音）文本。画面已表达的内容不需要用旁白重复。
+
+场景：{scenePrompt}
+
+输出简洁的旁白文本。`,
+  },
 ];
