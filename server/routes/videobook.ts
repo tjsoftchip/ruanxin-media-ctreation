@@ -827,22 +827,79 @@ export function registerVideobookRoutes(app: Express): void {
   // - 台词/旁白按数组顺序依次播放（adelay 累计偏移），volume=1.4
   // - 音效按累计偏移播放，volume=1.0（不触发 ducking）
   // - 台词/旁白播放期间对 BGM 做 sidechain ducking
+  async function probeMediaDuration(mediaPath: string, fallbackSeconds: number): Promise<number> {
+    try {
+      const { stdout } = await execFileAsync("ffprobe", [
+        "-v", "error",
+        "-show_entries", "format=duration",
+        "-of", "csv=p=0",
+        mediaPath,
+      ]);
+      const seconds = parseFloat(stdout.trim());
+      return isNaN(seconds) || seconds <= 0 ? fallbackSeconds : seconds;
+    } catch {
+      return fallbackSeconds;
+    }
+  }
+
+  async function probeAudioDuration(audioPath: string): Promise<number> {
+    return probeMediaDuration(audioPath, 3);
+  }
+
+  async function videoHasAudioStream(videoPath: string): Promise<boolean> {
+    try {
+      const { stdout } = await execFileAsync("ffprobe", [
+        "-v", "error",
+        "-select_streams", "a",
+        "-show_entries", "stream=codec_type",
+        "-of", "csv=p=0",
+        videoPath,
+      ]);
+      return stdout.trim().includes("audio");
+    } catch {
+      return true;
+    }
+  }
+
   async function mixUtterancesWithVideo(params: {
     videoPath: string;
     utterances: VideobookUtterance[];
     outputPath: string;
   }): Promise<void> {
     const { videoPath, utterances, outputPath } = params;
-    const inputs: string[] = ["-i", videoPath];
+
+    const offsetsMs: number[] = [];
+    {
+      let cumulativeMs = 0;
+      for (const utt of utterances) {
+        offsetsMs.push(cumulativeMs);
+        cumulativeMs += (await probeAudioDuration(utt.audioUrl!)) * 1000;
+      }
+    }
+
+    const hasVideoAudio = await videoHasAudioStream(videoPath);
+    const videoDuration = await probeMediaDuration(videoPath, 30);
+
+    const inputs: string[] = [];
+    let videoInputIdx = 0;
+    if (hasVideoAudio) {
+      inputs.push("-i", videoPath);
+    } else {
+      inputs.push(
+        "-f", "lavfi",
+        "-t", String(videoDuration),
+        "-i", "anullsrc=channel_layout=stereo:sample_rate=48000",
+      );
+    }
+
     const filters: string[] = [];
     const speechLabels: string[] = [];
     const sfxLabels: string[] = [];
-    let cumulativeMs = 0;
 
     utterances.forEach((utt, idx) => {
       const inIdx = idx + 1;
       inputs.push("-i", utt.audioUrl!);
-      const delayMs = Math.max(0, Math.round(cumulativeMs));
+      const delayMs = Math.max(0, Math.round(offsetsMs[idx]));
       const isSpeech = utt.kind === "dialogue" || utt.kind === "voiceover";
       const volume = isSpeech ? 1.4 : 1.0;
       const label = `utt${inIdx}`;
@@ -854,12 +911,14 @@ export function registerVideobookRoutes(app: Express): void {
       } else {
         sfxLabels.push(label);
       }
-      if (utt.audioDuration && utt.audioDuration > 0) {
-        cumulativeMs += utt.audioDuration * 1000;
-      }
     });
 
-    filters.push("[0:a]volume=0.35[bgm]");
+    if (!hasVideoAudio) {
+      videoInputIdx = 1 + utterances.length;
+      inputs.push("-i", videoPath);
+    }
+
+    filters.push("[0:a]aresample=48000,aformat=channel_layouts=stereo,volume=0.35[bgm]");
 
     const finalInputs: string[] = ["[bgm]"];
     if (speechLabels.length > 0) {
@@ -879,7 +938,7 @@ export function registerVideobookRoutes(app: Express): void {
       ...inputs,
       "-filter_complex",
       filters.join(";"),
-      "-map", "0:v",
+      "-map", `${videoInputIdx}:v`,
       "-map", "[a]",
       "-c:v", "copy",
       "-c:a", "aac",
