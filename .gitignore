@@ -45,3 +45,4 @@ data/workspaces/book-moq10zml-kvwwip.json
 data/
 docs/
 .worktrees/
+.playwright-mcp/
