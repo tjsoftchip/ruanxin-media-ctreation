@@ -16,8 +16,7 @@ interface ChapterColumnProps {
   onAddScene: () => void;
   onUpdateScene: (sceneId: string, updates: any) => void;
   onDeleteScene: (sceneId: string) => void;
-  onCharToggle: (sceneId: string, characterId: string) => void;
-  onCostumeChange: (sceneId: string, characterId: string, costumeId: string | undefined) => void;
+  onOpenDetail: (sceneId: string) => void;
   onToggleSceneSelect: (sceneId: string) => void;
 }
 
@@ -34,8 +33,7 @@ export default function ChapterColumn({
   onAddScene,
   onUpdateScene,
   onDeleteScene,
-  onCharToggle,
-  onCostumeChange,
+  onOpenDetail,
   onToggleSceneSelect,
 }: ChapterColumnProps) {
   const [isDragOver, setIsDragOver] = useState(false);
@@ -130,10 +128,9 @@ export default function ChapterColumn({
               isSelectMode={isSelectMode}
               isSelected={selectedScenes.has(scene.id)}
               onToggleSelect={() => onToggleSceneSelect(scene.id)}
+              onOpenDetail={() => onOpenDetail(scene.id)}
               onDelete={() => onDeleteScene(scene.id)}
               onUpdate={(updates) => onUpdateScene(scene.id, updates)}
-              onCharToggle={(characterId) => onCharToggle(scene.id, characterId)}
-              onCostumeChange={(characterId, costumeId) => onCostumeChange(scene.id, characterId, costumeId)}
             />
           ))}
         </div>

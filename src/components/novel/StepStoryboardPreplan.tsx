@@ -166,35 +166,6 @@ ${charContext || "无角色"}
     [storyboards, getSb, updateStoryboards]
   );
 
-  const handleCharToggle = useCallback(
-    (chapterId: string, sceneId: string, characterId: string) => {
-      const sb = getSb(chapterId);
-      if (!sb) return;
-      const scene = sb.scenes.find((s) => s.id === sceneId);
-      if (!scene) return;
-      const exists = scene.characterEntries.find((e) => e.characterId === characterId);
-      const newEntries = exists
-        ? scene.characterEntries.filter((e) => e.characterId !== characterId)
-        : [...scene.characterEntries, { characterId, costumeId: undefined }];
-      handleUpdateScene(chapterId, sceneId, { characterEntries: newEntries });
-    },
-    [storyboards, getSb, handleUpdateScene]
-  );
-
-  const handleCostumeChange = useCallback(
-    (chapterId: string, sceneId: string, characterId: string, costumeId: string | undefined) => {
-      const sb = getSb(chapterId);
-      if (!sb) return;
-      const scene = sb.scenes.find((s) => s.id === sceneId);
-      if (!scene) return;
-      const newEntries = scene.characterEntries.map((e) =>
-        e.characterId === characterId ? { ...e, costumeId } : e
-      );
-      handleUpdateScene(chapterId, sceneId, { characterEntries: newEntries });
-    },
-    [storyboards, getSb, handleUpdateScene]
-  );
-
   const handleToggleSceneSelection = useCallback(
     (sceneId: string) => {
       setSelectedScenes(prev => {
@@ -237,6 +208,11 @@ ${charContext || "无角色"}
     setGenerating(null);
   }, [chapters, getSb, handleGenerate]);
 
+  const handleOpenDetail = useCallback((sceneId: string) => {
+    setDetailSceneId(sceneId);
+    setShowDetailSidebar(true);
+  }, []);
+
   return (
     <div style={{ display: "flex", flexDirection: "column", flex: "1 1 0%", minHeight: 0 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 16, flexShrink: 0 }}>
@@ -267,7 +243,7 @@ ${charContext || "无角色"}
           请先在「章节大纲」步骤中规划章节
         </div>
       ) : (
-        <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: 12 }}>
+        <div style={{ flex: 1, overflowX: "auto", overflowY: "hidden", display: "flex", flexDirection: "row", gap: 12, alignItems: "flex-start", padding: "0 0 16px 0" }}>
           {chapters.map((ch) => {
             const sb = getSb(ch.id);
             const expanded = expandedChapter === ch.id;
@@ -286,8 +262,7 @@ ${charContext || "无角色"}
                 onAddScene={() => handleAddScene(ch.id)}
                 onUpdateScene={(sceneId, updates) => handleUpdateScene(ch.id, sceneId, updates)}
                 onDeleteScene={(sceneId) => handleDeleteScene(ch.id, sceneId)}
-                onCharToggle={(sceneId, characterId) => handleCharToggle(ch.id, sceneId, characterId)}
-                onCostumeChange={(sceneId, characterId, costumeId) => handleCostumeChange(ch.id, sceneId, characterId, costumeId)}
+                onOpenDetail={handleOpenDetail}
                 onToggleSceneSelect={handleToggleSceneSelection}
               />
             );
