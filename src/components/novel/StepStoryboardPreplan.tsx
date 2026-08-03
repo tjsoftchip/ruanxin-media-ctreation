@@ -1,10 +1,9 @@
 import { useState, useCallback } from "react";
-import { FileText, Sparkles, Loader2 } from "lucide-react";
+import { FileText } from "lucide-react";
 import type { NovelProject, NovelStoryboard, NovelStoryboardScene } from "../../types/novel";
 import SceneDetailSidebar from "./StoryboardPreplan/SceneDetailSidebar";
 import StatisticsPanel from "./StoryboardPreplan/StatisticsPanel";
 import ChapterColumn from "./StoryboardPreplan/ChapterColumn";
-import SceneCard from "./StoryboardPreplan/SceneCard";
 import OperationBar from "./StoryboardPreplan/OperationBar";
 
 interface StepStoryboardPreplanProps {
@@ -277,36 +276,20 @@ ${charContext || "无角色"}
                 key={ch.id}
                 chapter={ch}
                 storyboard={sb ?? null}
+                characters={characters}
                 isExpanded={expanded}
-                onToggle={() => setExpandedChapter(expanded ? null : ch.id)}
+                isSelectMode={isSelectMode}
+                selectedScenes={selectedScenes}
+                generating={generating === ch.id}
+                onToggleExpand={() => setExpandedChapter(expanded ? null : ch.id)}
                 onGenerate={() => handleGenerate(ch.id)}
                 onAddScene={() => handleAddScene(ch.id)}
-                generating={generating === ch.id}
-              >
-
-                {expanded && sb && sb.scenes.map((scene) => (
-                  <SceneCard
-                    key={scene.id}
-                    scene={scene}
-                    characters={characters}
-                    onUpdate={(updates) => handleUpdateScene(ch.id, scene.id, updates)}
-                    onDelete={() => handleDeleteScene(ch.id, scene.id)}
-                    onCharToggle={(characterId) => handleCharToggle(ch.id, scene.id, characterId)}
-                    onCostumeChange={(characterId, costumeId) => handleCostumeChange(ch.id, scene.id, characterId, costumeId)}
-                    isSelected={selectedScenes.has(scene.id)}
-                    isSelectMode={isSelectMode}
-                    onToggleSelect={() => handleToggleSceneSelection(scene.id)}
-                  />
-                ))}
-                {expanded && !sb && (
-                  <div style={{ padding: "0 12px 12px" }}>
-                    <button onClick={() => handleGenerate(ch.id)} disabled={generating === ch.id} style={btnPrimary}>
-                      {generating === ch.id ? <Loader2 size={11} className="spin" /> : <Sparkles size={11} />}
-                      {generating === ch.id ? "AI 分析章节中..." : "AI 生成分镜预规划"}
-                    </button>
-                  </div>
-                )}
-              </ChapterColumn>
+                onUpdateScene={(sceneId, updates) => handleUpdateScene(ch.id, sceneId, updates)}
+                onDeleteScene={(sceneId) => handleDeleteScene(ch.id, sceneId)}
+                onCharToggle={(sceneId, characterId) => handleCharToggle(ch.id, sceneId, characterId)}
+                onCostumeChange={(sceneId, characterId, costumeId) => handleCostumeChange(ch.id, sceneId, characterId, costumeId)}
+                onToggleSceneSelect={handleToggleSceneSelection}
+              />
             );
           })}
         </div>
@@ -331,9 +314,3 @@ ${charContext || "无角色"}
     </div>
   );
 }
-
-const btnPrimary: React.CSSProperties = {
-  display: "inline-flex", alignItems: "center", gap: 4,
-  padding: "6px 14px", background: "rgba(197,164,93,0.1)", border: "1px solid rgba(197,164,93,0.2)",
-  borderRadius: 4, color: "#c5a45d", fontSize: 12, cursor: "pointer", fontFamily: "inherit",
-};
