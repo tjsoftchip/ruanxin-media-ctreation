@@ -1,5 +1,5 @@
 import React from "react";
-import { Trash2 } from "lucide-react";
+import { Trash2, Check } from "lucide-react";
 import type { NovelStoryboardScene, NovelCharacter } from "../../../types/novel";
 
 interface SceneCardProps {
@@ -9,6 +9,9 @@ interface SceneCardProps {
   onDelete: () => void;
   onCharToggle: (characterId: string) => void;
   onCostumeChange: (characterId: string, costumeId: string | undefined) => void;
+  isSelected?: boolean;
+  isSelectMode?: boolean;
+  onToggleSelect?: () => void;
 }
 
 const inputStyle: React.CSSProperties = {
@@ -22,20 +25,36 @@ const btnSmallDanger: React.CSSProperties = {
   borderRadius: 4, color: "rgba(200,80,60,0.8)", fontSize: 11, cursor: "pointer", fontFamily: "inherit",
 };
 
-export default function SceneCard({ scene, characters, onUpdate, onDelete, onCharToggle, onCostumeChange }: SceneCardProps) {
+export default function SceneCard({ scene, characters, onUpdate, onDelete, onCharToggle, onCostumeChange, isSelected, isSelectMode, onToggleSelect }: SceneCardProps) {
   return (
     <div style={{
       margin: "0 12px 20px", padding: 20,
-      background: "rgba(197,164,93,0.03)", borderRadius: 6,
-      border: "1px solid rgba(197,164,93,0.1)",
+      background: isSelected ? "rgba(197,164,93,0.08)" : "rgba(197,164,93,0.03)",
+      borderRadius: 6,
+      border: `1px solid ${isSelected ? "rgba(197,164,93,0.3)" : "rgba(197,164,93,0.1)"}`,
       minHeight: 300,
-    }}>
+      cursor: isSelectMode ? "pointer" : undefined,
+    }}
+      onClick={isSelectMode ? onToggleSelect : undefined}
+    >
       <div style={{ display: "flex", gap: 8, marginBottom: 8, alignItems: "center" }}>
+        {isSelectMode && (
+          <div style={{
+            width: 18, height: 18, borderRadius: 3,
+            background: isSelected ? "rgba(197,164,93,0.3)" : "rgba(197,164,93,0.1)",
+            border: `1px solid ${isSelected ? "rgba(197,164,93,0.5)" : "rgba(197,164,93,0.2)"}`,
+            display: "flex", alignItems: "center", justifyContent: "center",
+            flexShrink: 0,
+          }}>
+            {isSelected && <Check size={12} color="#c5a45d" />}
+          </div>
+        )}
         <input
           value={scene.title}
           onChange={(e) => onUpdate({ title: e.target.value })}
           style={inputStyle}
           placeholder="场景标题"
+          onClick={(e) => e.stopPropagation()}
         />
         <input
           type="number"
@@ -44,10 +63,13 @@ export default function SceneCard({ scene, characters, onUpdate, onDelete, onCha
           style={{ ...inputStyle, width: 60, textAlign: "center" }}
           title="预估镜头数"
           min={1}
+          onClick={(e) => e.stopPropagation()}
         />
-        <button onClick={onDelete} style={btnSmallDanger}>
-          <Trash2 size={12} />
-        </button>
+        {!isSelectMode && (
+          <button onClick={onDelete} style={btnSmallDanger}>
+            <Trash2 size={12} />
+          </button>
+        )}
       </div>
       <textarea
         value={scene.description}

@@ -40,6 +40,8 @@ export default function StepStoryboardPreplan({ project, onUpdate }: StepStorybo
   const [showDetailSidebar, setShowDetailSidebar] = useState(false);
   const [detailSceneId, setDetailSceneId] = useState<string | null>(null);
   const [generating, setGenerating] = useState<string | null>(null);
+  const [selectedScenes, setSelectedScenes] = useState<Set<string>>(new Set());
+  const [isSelectMode, setIsSelectMode] = useState(false);
 
   const getSb = useCallback(
     (chapterId: string) => storyboards.find((s) => s.chapterId === chapterId),
@@ -194,6 +196,48 @@ ${charContext || "无角色"}
     [storyboards, getSb, handleUpdateScene]
   );
 
+  const handleToggleSceneSelection = useCallback(
+    (sceneId: string) => {
+      setSelectedScenes(prev => {
+        const next = new Set(prev);
+        if (next.has(sceneId)) {
+          next.delete(sceneId);
+        } else {
+          next.add(sceneId);
+        }
+        return next;
+      });
+    },
+    []
+  );
+
+  const handleBatchDelete = useCallback(() => {
+    if (selectedScenes.size === 0) return;
+    const newStoryboards = storyboards.map(sb => ({
+      ...sb,
+      scenes: sb.scenes.filter(s => !selectedScenes.has(s.id)),
+    }));
+    updateStoryboards(newStoryboards);
+    setSelectedScenes(new Set());
+  }, [selectedScenes, storyboards, updateStoryboards]);
+
+  const handleBatchMove = useCallback(() => {
+    // Placeholder for batch move - to be implemented with target chapter selection
+    console.log("Batch move scenes:", Array.from(selectedScenes));
+  }, [selectedScenes]);
+
+  const handleAIGenerateAll = useCallback(async () => {
+    // Generate storyboard for all chapters that don't have one
+    const chaptersWithoutSb = chapters.filter(ch => !getSb(ch.id));
+    if (chaptersWithoutSb.length === 0) return;
+
+    setGenerating("all");
+    for (const ch of chaptersWithoutSb) {
+      await handleGenerate(ch.id);
+    }
+    setGenerating(null);
+  }, [chapters, getSb, handleGenerate]);
+
   return (
     <div style={{ display: "flex", flexDirection: "column", flex: "1 1 0%", minHeight: 0 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 16, flexShrink: 0 }}>
@@ -204,6 +248,19 @@ ${charContext || "无角色"}
         storyboards={storyboards}
         characters={characters}
         chapters={chapters}
+      />
+
+      <OperationBar
+        selectedScenes={selectedScenes}
+        isSelectMode={isSelectMode}
+        onToggleSelectMode={() => {
+          setIsSelectMode(!isSelectMode);
+          if (isSelectMode) setSelectedScenes(new Set());
+        }}
+        onBatchDelete={handleBatchDelete}
+        onBatchMove={handleBatchMove}
+        onAIGenerateAll={handleAIGenerateAll}
+        generating={generating}
       />
 
       {chapters.length === 0 ? (
@@ -226,13 +283,7 @@ ${charContext || "无角色"}
                 onAddScene={() => handleAddScene(ch.id)}
                 generating={generating === ch.id}
               >
-                {expanded && (
-                  <OperationBar
-                    onGenerate={() => handleGenerate(ch.id)}
-                    onAddScene={() => handleAddScene(ch.id)}
-                    generating={generating === ch.id ? ch.id : null}
-                  />
-                )}
+
                 {expanded && sb && sb.scenes.map((scene) => (
                   <SceneCard
                     key={scene.id}
@@ -242,6 +293,9 @@ ${charContext || "无角色"}
                     onDelete={() => handleDeleteScene(ch.id, scene.id)}
                     onCharToggle={(characterId) => handleCharToggle(ch.id, scene.id, characterId)}
                     onCostumeChange={(characterId, costumeId) => handleCostumeChange(ch.id, scene.id, characterId, costumeId)}
+                    isSelected={selectedScenes.has(scene.id)}
+                    isSelectMode={isSelectMode}
+                    onToggleSelect={() => handleToggleSceneSelection(scene.id)}
                   />
                 ))}
                 {expanded && !sb && (
