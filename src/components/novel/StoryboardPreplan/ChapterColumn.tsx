@@ -18,6 +18,7 @@ interface ChapterColumnProps {
   onDeleteScene: (sceneId: string) => void;
   onOpenDetail: (sceneId: string) => void;
   onToggleSceneSelect: (sceneId: string) => void;
+  onSceneMove: (sceneId: string, sourceChapterId: string, targetChapterId: string) => void;
 }
 
 export default function ChapterColumn({
@@ -35,6 +36,7 @@ export default function ChapterColumn({
   onDeleteScene,
   onOpenDetail,
   onToggleSceneSelect,
+  onSceneMove,
 }: ChapterColumnProps) {
   const [isDragOver, setIsDragOver] = useState(false);
   const sceneCount = storyboard?.scenes.length ?? 0;
@@ -55,7 +57,7 @@ export default function ChapterColumn({
     const sceneId = e.dataTransfer.getData("sceneId");
     const sourceChapterId = e.dataTransfer.getData("chapterId");
     if (sceneId && sourceChapterId !== chapter.id) {
-      // Scene move logic placeholder
+      onSceneMove(sceneId, sourceChapterId, chapter.id);
     }
   };
 
@@ -72,6 +74,7 @@ export default function ChapterColumn({
       {/* Chapter header */}
       <div
         onClick={onToggleExpand}
+        className="storyboard-column-header"
         style={headerStyle}
       >
         {isExpanded ? (
@@ -96,6 +99,7 @@ export default function ChapterColumn({
             onGenerate();
           }}
           disabled={generating}
+          className="storyboard-column-btn"
           style={actionButtonStyle}
         >
           {generating ? (
@@ -110,6 +114,7 @@ export default function ChapterColumn({
             e.stopPropagation();
             onAddScene();
           }}
+          className="storyboard-column-btn"
           style={actionButtonStyle}
         >
           <Plus size={12} />
@@ -124,6 +129,7 @@ export default function ChapterColumn({
             <SceneCard
               key={scene.id}
               scene={scene}
+              currentChapterId={chapter.id}
               characters={characters}
               isSelectMode={isSelectMode}
               isSelected={selectedScenes.has(scene.id)}
@@ -148,6 +154,7 @@ const columnStyle: React.CSSProperties = {
   display: "flex",
   flexDirection: "column",
   flexShrink: 0,
+  transition: "all 0.2s ease",
 };
 
 const dragOverStyle: React.CSSProperties = {
@@ -162,6 +169,7 @@ const headerStyle: React.CSSProperties = {
   padding: "12px 14px",
   cursor: "pointer",
   borderBottom: "1px solid rgba(197,164,93,0.08)",
+  transition: "background 0.2s ease",
 };
 
 const titleStyle: React.CSSProperties = {
@@ -204,6 +212,7 @@ const actionButtonStyle: React.CSSProperties = {
   fontSize: 11,
   cursor: "pointer",
   fontFamily: "inherit",
+  transition: "all 0.2s ease",
 };
 
 const scenesContainerStyle: React.CSSProperties = {
@@ -214,4 +223,5 @@ const scenesContainerStyle: React.CSSProperties = {
   flexDirection: "column",
   gap: 8,
   maxHeight: 400,
+  scrollBehavior: "smooth",
 };

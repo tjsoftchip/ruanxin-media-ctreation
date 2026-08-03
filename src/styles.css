@@ -37,7 +37,8 @@ body {
   margin: 0;
   min-width: 1180px;
   min-height: 100vh;
-  overflow: hidden;
+  overflow-x: auto;
+  overflow-y: hidden;
 }
 
 button,
@@ -2514,4 +2515,60 @@ a.stash-round-action:hover {
   flex: 1;
   min-height: 0;
   overflow: auto;
+}
+
+/* ===== Storyboard Preplan Styles ===== */
+
+.storyboard-scene-card:hover {
+  background: rgba(197, 164, 93, 0.08);
+  border-color: rgba(197, 164, 93, 0.2);
+}
+
+.storyboard-action-btn:hover {
+  background: rgba(197, 164, 93, 0.15);
+}
+
+.storyboard-delete-btn:hover {
+  background: rgba(200, 80, 60, 0.15);
+}
+
+.storyboard-column-header:hover {
+  background: rgba(197, 164, 93, 0.05);
+}
+
+.storyboard-column-btn:hover {
+  background: rgba(197, 164, 93, 0.15);
+}
+
+.storyboard-toolbar-btn:hover {
+  background: rgba(197, 164, 93, 0.15);
+}
+
+.storyboard-toolbar-danger:hover {
+  background: rgba(200, 80, 60, 0.15);
+}
+
+.storyboard-toolbar-primary:hover {
+  background: rgba(197, 164, 93, 0.2);
+}
+
+.storyboard-stat-item:hover {
+  background: rgba(197, 164, 93, 0.08);
+}
+
+.storyboard-close-btn:hover {
+  background: rgba(197, 164, 93, 0.1);
+  color: #c5a45d;
+}
+
+.storyboard-character-tag:hover {
+  background: rgba(197, 164, 93, 0.12);
+}
+
+.storyboard-cancel-btn:hover {
+  background: rgba(197, 164, 93, 0.08);
+}
+
+.storyboard-save-btn:hover {
+  background: rgba(197, 164, 93, 0.2);
 }

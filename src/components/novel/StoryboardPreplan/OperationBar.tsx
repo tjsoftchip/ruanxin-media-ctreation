@@ -26,6 +26,7 @@ export default function OperationBar({
       <div style={leftSectionStyle}>
         <button
           onClick={onToggleSelectMode}
+          className="storyboard-toolbar-btn"
           style={isSelectMode ? activeButtonStyle : buttonStyle}
         >
           <CheckSquare size={14} />
@@ -34,11 +35,11 @@ export default function OperationBar({
         
         {isSelectMode && hasSelection && (
           <>
-            <button onClick={onBatchDelete} style={dangerButtonStyle}>
+            <button onClick={onBatchDelete} className="storyboard-toolbar-danger" style={dangerButtonStyle}>
               <Trash2 size={14} />
               删除选中 ({selectedScenes.size})
             </button>
-            <button onClick={onBatchMove} style={buttonStyle}>
+            <button onClick={onBatchMove} className="storyboard-toolbar-btn" style={buttonStyle}>
               <Move size={14} />
               移动选中
             </button>
@@ -50,6 +51,7 @@ export default function OperationBar({
         <button
           onClick={onAIGenerateAll}
           disabled={generating !== null}
+          className="storyboard-toolbar-primary"
           style={primaryButtonStyle}
         >
           {generating ? <Loader2 size={14} className="spin" /> : <Sparkles size={14} />}
@@ -94,6 +96,7 @@ const buttonStyle: React.CSSProperties = {
   fontSize: 12,
   cursor: "pointer",
   fontFamily: "inherit",
+  transition: "all 0.2s ease",
 };
 
 const activeButtonStyle: React.CSSProperties = {

@@ -77,7 +77,7 @@ export default function SceneDetailSidebar({
         {/* 头部 */}
         <div style={headerStyle}>
           <h3 style={titleStyle}>场景详情</h3>
-          <button onClick={onClose} style={closeButtonStyle}>
+          <button onClick={onClose} className="storyboard-close-btn" style={closeButtonStyle}>
             <X size={18} />
           </button>
         </div>
@@ -129,6 +129,7 @@ export default function SceneDetailSidebar({
                   <div
                     key={char.id}
                     onClick={() => handleCharacterToggle(char.id)}
+                    className="storyboard-character-tag"
                     style={isSelected ? selectedCharacterStyle : characterStyle}
                   >
                     <span>{char.name}</span>
@@ -162,10 +163,10 @@ export default function SceneDetailSidebar({
 
         {/* 底部操作 */}
         <div style={footerStyle}>
-          <button onClick={onClose} style={cancelButtonStyle}>
+          <button onClick={onClose} className="storyboard-cancel-btn" style={cancelButtonStyle}>
             取消
           </button>
-          <button onClick={handleSave} disabled={saving} style={saveButtonStyle}>
+          <button onClick={handleSave} disabled={saving} className="storyboard-save-btn" style={saveButtonStyle}>
             {saving ? <Loader2 size={14} className="spin" /> : <Save size={14} />}
             {saving ? "保存中..." : "保存修改"}
           </button>
@@ -223,6 +224,7 @@ const closeButtonStyle: React.CSSProperties = {
   color: "rgba(236,230,210,0.65)",
   cursor: "pointer",
   borderRadius: 4,
+  transition: "all 0.2s ease",
 };
 
 const contentStyle: React.CSSProperties = {
@@ -232,6 +234,7 @@ const contentStyle: React.CSSProperties = {
   display: "flex",
   flexDirection: "column",
   gap: 20,
+  scrollBehavior: "smooth",
 };
 
 const fieldStyle: React.CSSProperties = {
@@ -280,6 +283,7 @@ const characterStyle: React.CSSProperties = {
   color: "rgba(236,230,210,0.65)",
   fontSize: 12,
   cursor: "pointer",
+  transition: "all 0.2s ease",
 };
 
 const selectedCharacterStyle: React.CSSProperties = {
@@ -317,6 +321,7 @@ const cancelButtonStyle: React.CSSProperties = {
   fontSize: 13,
   cursor: "pointer",
   fontFamily: "inherit",
+  transition: "all 0.2s ease",
 };
 
 const saveButtonStyle: React.CSSProperties = {
@@ -331,4 +336,5 @@ const saveButtonStyle: React.CSSProperties = {
   fontSize: 13,
   cursor: "pointer",
   fontFamily: "inherit",
+  transition: "all 0.2s ease",
 };

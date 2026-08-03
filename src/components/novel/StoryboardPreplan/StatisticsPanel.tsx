@@ -28,25 +28,25 @@ export default function StatisticsPanel({ storyboards, characters, chapters }: S
 
   return (
     <div style={containerStyle}>
-      <div style={statItemStyle}>
+      <div className="storyboard-stat-item" style={statItemStyle}>
         <FileText size={14} color="#c5a45d" />
         <span style={statLabelStyle}>场景总数</span>
         <span style={statValueStyle}>{totalScenes}</span>
       </div>
       <div style={dividerStyle} />
-      <div style={statItemStyle}>
+      <div className="storyboard-stat-item" style={statItemStyle}>
         <Camera size={14} color="#c5a45d" />
         <span style={statLabelStyle}>镜头总数</span>
         <span style={statValueStyle}>{totalShots}</span>
       </div>
       <div style={dividerStyle} />
-      <div style={statItemStyle}>
+      <div className="storyboard-stat-item" style={statItemStyle}>
         <BarChart3 size={14} color="#c5a45d" />
         <span style={statLabelStyle}>完成度</span>
         <span style={statValueStyle}>{completionRate}%</span>
       </div>
       <div style={dividerStyle} />
-      <div style={statItemStyle}>
+      <div className="storyboard-stat-item" style={statItemStyle}>
         <Users size={14} color="#c5a45d" />
         <span style={statLabelStyle}>角色出场</span>
         <span style={statValueStyle}>{characterStats.length}</span>
@@ -69,6 +69,9 @@ const statItemStyle: React.CSSProperties = {
   display: "flex",
   alignItems: "center",
   gap: 6,
+  padding: "4px 8px",
+  borderRadius: 4,
+  transition: "background 0.2s ease",
 };
 
 const statLabelStyle: React.CSSProperties = {

@@ -3,6 +3,7 @@ import type { NovelStoryboardScene, NovelCharacter } from "../../../types/novel"
 
 interface SceneCardProps {
   scene: NovelStoryboardScene;
+  currentChapterId: string;
   characters: NovelCharacter[];
   isSelectMode: boolean;
   isSelected: boolean;
@@ -14,6 +15,7 @@ interface SceneCardProps {
 
 export default function SceneCard({
   scene,
+  currentChapterId,
   characters,
   isSelectMode,
   isSelected,
@@ -27,14 +29,16 @@ export default function SceneCard({
     .filter(Boolean);
 
   const handleDragStart = (e: React.DragEvent) => {
+    e.dataTransfer.effectAllowed = "move";
     e.dataTransfer.setData("sceneId", scene.id);
-    e.dataTransfer.setData("chapterId", scene.id.split("-")[1]);
+    e.dataTransfer.setData("chapterId", currentChapterId);
   };
 
   return (
     <div
       draggable
       onDragStart={handleDragStart}
+      className="storyboard-scene-card"
       style={{
         ...cardStyle,
         ...(isSelected ? selectedStyle : {}),
@@ -85,10 +89,10 @@ export default function SceneCard({
       </div>
 
       <div style={actionsStyle}>
-        <button onClick={onOpenDetail} style={actionButtonStyle} title="查看详情">
+        <button onClick={onOpenDetail} className="storyboard-action-btn" style={actionButtonStyle} title="查看详情">
           <Eye size={12} />
         </button>
-        <button onClick={onDelete} style={deleteButtonStyle} title="删除场景">
+        <button onClick={onDelete} className="storyboard-delete-btn" style={deleteButtonStyle} title="删除场景">
           <Trash2 size={12} />
         </button>
       </div>
@@ -232,6 +236,7 @@ const actionButtonStyle: React.CSSProperties = {
   fontSize: 10,
   cursor: "pointer",
   fontFamily: "inherit",
+  transition: "all 0.2s ease",
 };
 
 const deleteButtonStyle: React.CSSProperties = {
