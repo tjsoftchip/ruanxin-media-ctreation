@@ -489,7 +489,7 @@ export default function NovelConsole({
         </aside>
 
         {/* ---- Main Content Area ---- */}
-        <main style={styles.main}>
+        <main style={currentStep === 5 ? styles.mainStep : styles.main}>
           {currentStep === 0 && (
             <StepInspiration
               project={project}
@@ -747,6 +747,14 @@ const styles: Record<string, React.CSSProperties> = {
     minHeight: 0,
     overflow: "hidden",
     padding: "16px 20px",
+    display: "flex",
+    flexDirection: "column",
+  },
+  mainStep: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 0,
+    overflow: "auto",
     display: "flex",
     flexDirection: "column",
   },
