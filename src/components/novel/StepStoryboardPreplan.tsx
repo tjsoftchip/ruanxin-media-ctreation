@@ -1,10 +1,21 @@
 import { useState, useCallback } from "react";
 import { FileText, Sparkles, Loader2, ChevronDown, ChevronRight, Plus, Trash2 } from "lucide-react";
 import type { NovelProject, NovelStoryboard, NovelStoryboardScene } from "../../types/novel";
+import SceneDetailSidebar from "./StoryboardPreplan/SceneDetailSidebar";
 
 interface StepStoryboardPreplanProps {
   project: NovelProject;
   onUpdate: (updates: Partial<NovelProject>) => void;
+}
+
+interface StoryboardState {
+  expandedChapter: string | null;
+  selectedScenes: Set<string>;
+  isDragging: boolean;
+  dragTarget: string | null;
+  showDetailSidebar: boolean;
+  detailSceneId: string | null;
+  generating: string | null;
 }
 
 function createStoryboardScene(title: string, description: string): NovelStoryboardScene {
@@ -29,7 +40,14 @@ export default function StepStoryboardPreplan({ project, onUpdate }: StepStorybo
   const chapters = project.chapters ?? [];
   const characters = project.characters ?? [];
   const storyboards = project.storyboards ?? [];
-  const [expandedCh, setExpandedCh] = useState<string | null>(null);
+  
+  // New state management
+  const [expandedChapter, setExpandedChapter] = useState<string | null>(null);
+  const [selectedScenes, setSelectedScenes] = useState<Set<string>>(new Set());
+  const [isDragging, setIsDragging] = useState(false);
+  const [dragTarget, setDragTarget] = useState<string | null>(null);
+  const [showDetailSidebar, setShowDetailSidebar] = useState(false);
+  const [detailSceneId, setDetailSceneId] = useState<string | null>(null);
   const [generating, setGenerating] = useState<string | null>(null);
 
   const getSb = useCallback(
@@ -109,7 +127,7 @@ ${charContext || "无角色"}
 
         const others = storyboards.filter((s) => s.chapterId !== chapterId);
         updateStoryboards([...others, newSb]);
-        setExpandedCh(chapterId);
+        setExpandedChapter(chapterId);
       } catch (e) {
         console.error("Storyboard generation failed:", e);
       }
@@ -128,7 +146,7 @@ ${charContext || "无角色"}
         const newSb = { ...sb, scenes: [...sb.scenes, createStoryboardScene("新场景", "")] };
         updateStoryboards(storyboards.map((s) => (s.chapterId === chapterId ? newSb : s)));
       }
-      setExpandedCh(chapterId);
+      setExpandedChapter(chapterId);
     },
     [storyboards, getSb, updateStoryboards]
   );
@@ -187,9 +205,14 @@ ${charContext || "无角色"}
 
   const totalScenes = storyboards.reduce((sum, sb) => sum + sb.scenes.length, 0);
   const totalShots = storyboards.reduce((sum, sb) => sum + sb.scenes.reduce((s, sc) => s + (sc.estimatedShots ?? 1), 0), 0);
+  
+  const handleOpenDetail = useCallback((sceneId: string) => {
+    setDetailSceneId(sceneId);
+    setShowDetailSidebar(true);
+  }, []);
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 0 }}>
+    <div style={{ display: "flex", flexDirection: "column", flex: "1 1 0%", minHeight: 0 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 16, flexShrink: 0 }}>
         <FileText size={18} color="#c5a45d" />
         <h3 style={{ color: "#c5a45d", margin: 0, fontSize: 15, fontWeight: 600 }}>分镜预规划</h3>
@@ -203,10 +226,10 @@ ${charContext || "无角色"}
           请先在「章节大纲」步骤中规划章节
         </div>
       ) : (
-        <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: 8 }}>
+        <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: 12 }}>
           {chapters.map((ch) => {
             const sb = getSb(ch.id);
-            const expanded = expandedCh === ch.id;
+            const expanded = expandedChapter === ch.id;
             return (
               <div key={ch.id} style={{
                 background: "rgba(9,9,8,0.4)", borderRadius: 8,
@@ -214,23 +237,28 @@ ${charContext || "无角色"}
               }}>
                 {/* Chapter Header */}
                 <div
-                  onClick={() => setExpandedCh(expanded ? null : ch.id)}
+                  onClick={() => setExpandedChapter(expanded ? null : ch.id)}
                   style={{
-                    display: "flex", alignItems: "center", gap: 8,
-                    padding: "10px 12px", cursor: "pointer",
+                    display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap",
+                    padding: "12px 14px", cursor: "pointer",
                     background: expanded ? "rgba(197,164,93,0.04)" : "transparent",
+                    minHeight: 40,
                   }}
                 >
                   {expanded ? <ChevronDown size={13} color="#c5a45d" /> : <ChevronRight size={13} color="rgba(197,164,93,0.4)" />}
-                  <span style={{ color: "#f2ead5", fontSize: 13, fontWeight: 500 }}>
+                  <span style={{
+                    color: "#f2ead5", fontSize: 13, fontWeight: 500,
+                    flex: "1 1 auto", minWidth: 60, overflow: "hidden",
+                    textOverflow: "ellipsis", whiteSpace: "nowrap",
+                  }}>
                     {ch.title || `第 ${ch.order + 1} 章`}
                   </span>
-                  {sb && (
-                    <span style={{ color: "rgba(197,164,93,0.4)", fontSize: 11 }}>
-                      {sb.scenes.length} 场景 · {sb.scenes.reduce((s, sc) => s + (sc.estimatedShots ?? 1), 0)} 镜头
-                    </span>
-                  )}
-                  <div style={{ marginLeft: "auto", display: "flex", gap: 4 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0, flexWrap: "wrap" }}>
+                    {sb && (
+                      <span style={{ color: "rgba(197,164,93,0.4)", fontSize: 11, whiteSpace: "nowrap" }}>
+                        {sb.scenes.length} 场景 · {sb.scenes.reduce((s, sc) => s + (sc.estimatedShots ?? 1), 0)} 镜头
+                      </span>
+                    )}
                     {!sb && (
                       <button
                         onClick={(e) => { e.stopPropagation(); handleGenerate(ch.id); }}
@@ -254,11 +282,12 @@ ${charContext || "无角色"}
                   const char = characters.find((c) => c.id === scene.characterEntries[0]?.characterId);
                   return (
                     <div key={scene.id} style={{
-                      margin: "0 12px 8px", padding: 10,
+                      margin: "0 12px 20px", padding: 20,
                       background: "rgba(197,164,93,0.03)", borderRadius: 6,
-                      border: "1px solid rgba(197,164,93,0.06)",
+                      border: "1px solid rgba(197,164,93,0.1)",
+                      minHeight: 300,
                     }}>
-                      <div style={{ display: "flex", gap: 6, marginBottom: 6, alignItems: "center" }}>
+                      <div style={{ display: "flex", gap: 8, marginBottom: 8, alignItems: "center" }}>
                         <input
                           value={scene.title}
                           onChange={(e) => handleUpdateScene(ch.id, scene.id, { title: e.target.value })}
@@ -274,27 +303,27 @@ ${charContext || "无角色"}
                           min={1}
                         />
                         <button onClick={() => handleDeleteScene(ch.id, scene.id)} style={btnSmallDanger}>
-                          <Trash2 size={10} />
+                          <Trash2 size={12} />
                         </button>
                       </div>
                       <textarea
                         value={scene.description}
                         onChange={(e) => handleUpdateScene(ch.id, scene.id, { description: e.target.value })}
-                        style={{ ...inputStyle, width: "100%", minHeight: 40, resize: "vertical", marginBottom: 6 }}
+                        style={{ ...inputStyle, width: "100%", minHeight: 60, resize: "vertical", marginBottom: 10 }}
                         placeholder="场景描述（视觉信息、氛围、镜头方向等）"
                       />
                       {/* Character assignment */}
-                      <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
                         {characters.map((c) => {
                           const entry = scene.characterEntries.find((e) => e.characterId === c.id);
                           const selected = !!entry;
                           return (
                             <div key={c.id} style={{
                               display: "flex", alignItems: "center", gap: 3,
-                              padding: "2px 6px", borderRadius: 4, fontSize: 11, cursor: "pointer",
-                              background: selected ? "rgba(197,164,93,0.12)" : "rgba(197,164,93,0.04)",
-                              border: `1px solid ${selected ? "rgba(197,164,93,0.25)" : "rgba(197,164,93,0.08)"}`,
-                              color: selected ? "#c5a45d" : "rgba(236,230,210,0.4)",
+                              padding: "4px 10px", borderRadius: 4, fontSize: 12, cursor: "pointer",
+                              background: selected ? "rgba(197,164,93,0.15)" : "rgba(197,164,93,0.08)",
+                              border: `1px solid ${selected ? "rgba(197,164,93,0.35)" : "rgba(197,164,93,0.18)"}`,
+                              color: selected ? "#c5a45d" : "rgba(236,230,210,0.65)",
                             }}
                               onClick={() => handleCharToggle(ch.id, scene.id, c.id)}
                             >
@@ -305,9 +334,15 @@ ${charContext || "无角色"}
                                   onChange={(e) => handleCostumeChange(ch.id, scene.id, c.id, e.target.value || undefined)}
                                   onClick={(e) => e.stopPropagation()}
                                   style={{
-                                    background: "transparent", border: "none", color: "#c5a45d",
-                                    fontSize: 10, cursor: "pointer", fontFamily: "inherit",
-                                    maxWidth: 80,
+                                    background: "rgba(197,164,93,0.1)",
+                                    border: "1px solid rgba(197,164,93,0.2)",
+                                    borderRadius: 4,
+                                    color: "#c5a45d",
+                                    fontSize: 12,
+                                    padding: "2px 6px",
+minHeight: 32,
+                                    maxWidth: 100,
+                                    cursor: "pointer", fontFamily: "inherit",
                                   }}
                                 >
                                   <option value="">默认</option>
@@ -336,25 +371,43 @@ ${charContext || "无角色"}
           })}
         </div>
       )}
+      
+      <SceneDetailSidebar
+        scene={detailSceneId ? storyboards.flatMap(sb => sb.scenes).find(s => s.id === detailSceneId) ?? null : null}
+        characters={characters}
+        isOpen={showDetailSidebar}
+        onClose={() => setShowDetailSidebar(false)}
+        onSave={(sceneId, updates) => {
+          // Find which chapter this scene belongs to
+          for (const sb of storyboards) {
+            const scene = sb.scenes.find(s => s.id === sceneId);
+            if (scene) {
+              handleUpdateScene(sb.chapterId, sceneId, updates);
+              break;
+            }
+          }
+        }}
+      />
     </div>
   );
 }
 
 const inputStyle: React.CSSProperties = {
-  padding: "4px 6px", background: "rgba(9,9,8,0.5)", border: "1px solid rgba(197,164,93,0.1)",
+  padding: "6px 8px", background: "rgba(9,9,8,0.5)", border: "1px solid rgba(197,164,93,0.1)",
   borderRadius: 4, color: "#ece6d2", fontSize: 12, fontFamily: "inherit", outline: "none",
 };
 
 const btnSmall: React.CSSProperties = {
   display: "inline-flex", alignItems: "center", gap: 3,
-  padding: "3px 8px", background: "rgba(197,164,93,0.08)", border: "1px solid rgba(197,164,93,0.15)",
-  borderRadius: 3, color: "#c5a45d", fontSize: 10, cursor: "pointer", fontFamily: "inherit",
+  padding: "6px 10px", background: "rgba(197,164,93,0.08)", border: "1px solid rgba(197,164,93,0.15)",
+  borderRadius: 4, color: "#c5a45d", fontSize: 12, cursor: "pointer", fontFamily: "inherit",
+  minHeight: 28,
 };
 
 const btnSmallDanger: React.CSSProperties = {
   display: "inline-flex", alignItems: "center",
-  padding: "3px 6px", background: "transparent", border: "1px solid rgba(200,80,60,0.2)",
-  borderRadius: 3, color: "rgba(200,80,60,0.6)", fontSize: 10, cursor: "pointer", fontFamily: "inherit",
+  padding: "4px 8px", background: "rgba(200,80,60,0.08)", border: "1px solid rgba(200,80,60,0.25)",
+  borderRadius: 4, color: "rgba(200,80,60,0.8)", fontSize: 11, cursor: "pointer", fontFamily: "inherit",
 };
 
 const btnPrimary: React.CSSProperties = {
