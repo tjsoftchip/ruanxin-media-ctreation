@@ -60,7 +60,7 @@ export default function StepStoryboardPreplan({ project, onUpdate }: StepStorybo
   );
 
   const handleGenerate = useCallback(
-    async (chapterId: string) => {
+    async (chapterId: string, skipClearGenerating?: boolean) => {
       setGenerating(chapterId);
       const chapter = chapters.find((c) => c.id === chapterId);
       if (!chapter) { setGenerating(null); return; }
@@ -132,7 +132,7 @@ ${charContext || "无角色"}
         console.error("Storyboard generation failed:", e);
         setError(`生成失败: ${e instanceof Error ? e.message : '未知错误'}`);
       }
-      setGenerating(null);
+      if (!skipClearGenerating) setGenerating(null);
     },
     [chapters, characters, storyboards, getSb, updateStoryboards]
   );
@@ -257,19 +257,22 @@ ${charContext || "无角色"}
       return { ...sb, scenes: scenesToKeep };
     }).filter(sb => sb.scenes.length > 0);
 
-    // Add scenes to target chapter
-    const existingTargetSb = newStoryboards.find(sb => sb.chapterId === moveTargetChapterId);
-    if (existingTargetSb) {
-      existingTargetSb.scenes.push(...scenesToMove);
-    } else {
-      newStoryboards.push({
+    // Add scenes to target chapter (immutable update)
+    const updated = newStoryboards.map(sb =>
+      sb.chapterId === moveTargetChapterId
+        ? { ...sb, scenes: [...sb.scenes, ...scenesToMove] }
+        : sb
+    );
+    const hasTarget = newStoryboards.some(sb => sb.chapterId === moveTargetChapterId);
+    if (!hasTarget) {
+      updated.push({
         id: `storyboard-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
         chapterId: moveTargetChapterId,
         scenes: scenesToMove,
       });
     }
 
-    updateStoryboards(newStoryboards);
+    updateStoryboards(updated);
     setSelectedScenes(new Set());
     setIsSelectMode(false);
     setShowMoveModal(false);
@@ -285,7 +288,7 @@ ${charContext || "无角色"}
     setError(null);
     try {
       for (const ch of chaptersWithoutSb) {
-        await handleGenerate(ch.id);
+        await handleGenerate(ch.id, true);
       }
     } catch (e) {
       console.error("Batch generation failed:", e);

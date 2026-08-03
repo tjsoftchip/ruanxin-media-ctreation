@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ChevronDown, ChevronRight, Plus, Sparkles, Loader2 } from "lucide-react";
-import type { NovelChapter, NovelStoryboard, NovelCharacter } from "../../../types/novel";
+import type { NovelChapter, NovelStoryboard, NovelCharacter, NovelStoryboardScene } from "../../../types/novel";
 import SceneCard from "./SceneCard";
 
 interface ChapterColumnProps {
@@ -14,7 +14,7 @@ interface ChapterColumnProps {
   onToggleExpand: () => void;
   onGenerate: () => void;
   onAddScene: () => void;
-  onUpdateScene: (sceneId: string, updates: any) => void;
+  onUpdateScene: (sceneId: string, updates: Partial<NovelStoryboardScene>) => void;
   onDeleteScene: (sceneId: string) => void;
   onOpenDetail: (sceneId: string) => void;
   onToggleSceneSelect: (sceneId: string) => void;
