@@ -226,6 +226,7 @@ ${charContext || "无角色"}
     }));
     updateStoryboards(newStoryboards);
     setSelectedScenes(new Set());
+    setIsSelectMode(false);
   }, [selectedScenes, storyboards, updateStoryboards]);
 
   const handleBatchMove = useCallback(() => {
