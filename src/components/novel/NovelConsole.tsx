@@ -568,7 +568,7 @@ const styles: Record<string, React.CSSProperties> = {
   root: {
     display: "flex",
     flexDirection: "column",
-    height: "100%",
+    flex: "1 1 0%",
     minHeight: 0,
     background: "#080807",
     color: "#ece6d2",
@@ -744,7 +744,10 @@ const styles: Record<string, React.CSSProperties> = {
   main: {
     flex: 1,
     minWidth: 0,
-    overflow: "auto",
+    minHeight: 0,
+    overflow: "hidden",
     padding: "16px 20px",
+    display: "flex",
+    flexDirection: "column",
   },
 };

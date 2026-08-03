@@ -1,4 +1,4 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useMemo } from "react";
 import { FileText, X } from "lucide-react";
 import type { NovelProject, NovelStoryboard, NovelStoryboardScene } from "../../types/novel";
 import SceneDetailSidebar from "./StoryboardPreplan/SceneDetailSidebar";
@@ -43,11 +43,16 @@ export default function StepStoryboardPreplan({ project, onUpdate }: StepStorybo
   const [isSelectMode, setIsSelectMode] = useState(false);
   const [showMoveModal, setShowMoveModal] = useState(false);
   const [moveTargetChapterId, setMoveTargetChapterId] = useState<string>("");
+  const [error, setError] = useState<string | null>(null);
 
   const getSb = useCallback(
     (chapterId: string) => storyboards.find((s) => s.chapterId === chapterId),
     [storyboards]
   );
+
+  // Memoized scene lookup for performance
+  const allScenes = useMemo(() => storyboards.flatMap(sb => sb.scenes), [storyboards]);
+  const findSceneById = useCallback((sceneId: string) => allScenes.find(s => s.id === sceneId), [allScenes]);
 
   const updateStoryboards = useCallback(
     (newSbs: NovelStoryboard[]) => onUpdate({ storyboards: newSbs }),
@@ -86,6 +91,7 @@ ${charContext || "无角色"}
 注意：costumeId 可选，使用角色已有的服装名。请直接输出 JSON 数组，不要加 markdown 代码块标记。`;
 
       try {
+        setError(null);
         const res = await fetch("/api/llm/chat", {
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -124,6 +130,7 @@ ${charContext || "无角色"}
         setExpandedChapter(chapterId);
       } catch (e) {
         console.error("Storyboard generation failed:", e);
+        setError(`生成失败: ${e instanceof Error ? e.message : '未知错误'}`);
       }
       setGenerating(null);
     },
@@ -275,8 +282,14 @@ ${charContext || "无角色"}
     if (chaptersWithoutSb.length === 0) return;
 
     setGenerating("all");
-    for (const ch of chaptersWithoutSb) {
-      await handleGenerate(ch.id);
+    setError(null);
+    try {
+      for (const ch of chaptersWithoutSb) {
+        await handleGenerate(ch.id);
+      }
+    } catch (e) {
+      console.error("Batch generation failed:", e);
+      setError(`批量生成失败: ${e instanceof Error ? e.message : '未知错误'}`);
     }
     setGenerating(null);
   }, [chapters, getSb, handleGenerate]);
@@ -311,12 +324,29 @@ ${charContext || "无角色"}
         generating={generating}
       />
 
+      {error && (
+        <div style={errorStyle}>
+          <span>{error}</span>
+          <button onClick={() => setError(null)} style={errorCloseStyle}>×</button>
+        </div>
+      )}
+
       {chapters.length === 0 ? (
         <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", color: "rgba(197,164,93,0.3)" }}>
           请先在「章节大纲」步骤中规划章节
         </div>
       ) : (
-        <div style={{ flex: 1, overflowX: "auto", overflowY: "hidden", display: "flex", flexDirection: "row", gap: 12, alignItems: "flex-start", padding: "0 0 16px 0" }}>
+        <div style={{ 
+          flex: 1, 
+          overflowX: "auto", 
+          overflowY: "hidden", 
+          display: "flex", 
+          flexDirection: "row", 
+          gap: 12, 
+          alignItems: "flex-start", 
+          padding: "0 0 16px 0",
+          minHeight: 0
+        }}>
           {chapters.map((ch) => {
             const sb = getSb(ch.id);
             const expanded = expandedChapter === ch.id;
@@ -345,7 +375,7 @@ ${charContext || "无角色"}
       )}
       
       <SceneDetailSidebar
-        scene={detailSceneId ? storyboards.flatMap(sb => sb.scenes).find(s => s.id === detailSceneId) ?? null : null}
+        scene={detailSceneId ? findSceneById(detailSceneId) ?? null : null}
         characters={characters}
         isOpen={showDetailSidebar}
         onClose={() => setShowDetailSidebar(false)}
@@ -524,4 +554,28 @@ const modalConfirmDisabledStyle: React.CSSProperties = {
   ...modalConfirmButtonStyle,
   opacity: 0.5,
   cursor: "not-allowed",
+};
+
+const errorStyle: React.CSSProperties = {
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "space-between",
+  padding: "8px 12px",
+  background: "rgba(200,80,60,0.1)",
+  border: "1px solid rgba(200,80,60,0.25)",
+  borderRadius: 4,
+  color: "rgba(200,80,60,0.9)",
+  fontSize: 12,
+  marginBottom: 12,
+  flexShrink: 0,
+};
+
+const errorCloseStyle: React.CSSProperties = {
+  background: "transparent",
+  border: "none",
+  color: "rgba(200,80,60,0.7)",
+  cursor: "pointer",
+  fontSize: 16,
+  lineHeight: 1,
+  padding: 0,
 };

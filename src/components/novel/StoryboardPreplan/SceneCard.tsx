@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Trash2, Eye, GripVertical } from "lucide-react";
 import type { NovelStoryboardScene, NovelCharacter } from "../../../types/novel";
 
@@ -24,6 +25,7 @@ export default function SceneCard({
   onDelete,
   onUpdate,
 }: SceneCardProps) {
+  const [isDragging, setIsDragging] = useState(false);
   const sceneCharacters = scene.characterEntries
     .map((entry) => characters.find((c) => c.id === entry.characterId))
     .filter(Boolean);
@@ -32,16 +34,23 @@ export default function SceneCard({
     e.dataTransfer.effectAllowed = "move";
     e.dataTransfer.setData("sceneId", scene.id);
     e.dataTransfer.setData("chapterId", currentChapterId);
+    setIsDragging(true);
+  };
+
+  const handleDragEnd = () => {
+    setIsDragging(false);
   };
 
   return (
     <div
       draggable
       onDragStart={handleDragStart}
+      onDragEnd={handleDragEnd}
       className="storyboard-scene-card"
       style={{
         ...cardStyle,
         ...(isSelected ? selectedStyle : {}),
+        ...(isDragging ? draggingStyle : {}),
       }}
     >
       {isSelectMode && (
@@ -244,4 +253,9 @@ const deleteButtonStyle: React.CSSProperties = {
   background: "rgba(200,80,60,0.08)",
   borderColor: "rgba(200,80,60,0.25)",
   color: "rgba(200,80,60,0.8)",
+};
+
+const draggingStyle: React.CSSProperties = {
+  opacity: 0.5,
+  transform: "rotate(2deg)",
 };
