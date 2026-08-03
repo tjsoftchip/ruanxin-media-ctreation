@@ -1,5 +1,5 @@
 import { useState, useCallback } from "react";
-import { FileText } from "lucide-react";
+import { FileText, X } from "lucide-react";
 import type { NovelProject, NovelStoryboard, NovelStoryboardScene } from "../../types/novel";
 import SceneDetailSidebar from "./StoryboardPreplan/SceneDetailSidebar";
 import StatisticsPanel from "./StoryboardPreplan/StatisticsPanel";
@@ -41,6 +41,8 @@ export default function StepStoryboardPreplan({ project, onUpdate }: StepStorybo
   const [generating, setGenerating] = useState<string | null>(null);
   const [selectedScenes, setSelectedScenes] = useState<Set<string>>(new Set());
   const [isSelectMode, setIsSelectMode] = useState(false);
+  const [showMoveModal, setShowMoveModal] = useState(false);
+  const [moveTargetChapterId, setMoveTargetChapterId] = useState<string>("");
 
   const getSb = useCallback(
     (chapterId: string) => storyboards.find((s) => s.chapterId === chapterId),
@@ -166,6 +168,41 @@ ${charContext || "无角色"}
     [storyboards, getSb, updateStoryboards]
   );
 
+  const handleSceneMove = useCallback(
+    (sceneId: string, sourceChapterId: string, targetChapterId: string) => {
+      const sourceSb = getSb(sourceChapterId);
+      const targetSb = getSb(targetChapterId);
+      
+      if (!sourceSb) return;
+      
+      const sceneToMove = sourceSb.scenes.find(s => s.id === sceneId);
+      if (!sceneToMove) return;
+      
+      // Remove scene from source chapter
+      const newSourceSb = { ...sourceSb, scenes: sourceSb.scenes.filter(s => s.id !== sceneId) };
+      
+      // Add scene to target chapter
+      const newTargetSb = targetSb 
+        ? { ...targetSb, scenes: [...targetSb.scenes, sceneToMove] }
+        : { ...createStoryboard(targetChapterId), scenes: [sceneToMove] };
+      
+      // Update storyboards
+      const newStoryboards = storyboards.map(sb => {
+        if (sb.chapterId === sourceChapterId) return newSourceSb;
+        if (sb.chapterId === targetChapterId) return newTargetSb;
+        return sb;
+      }).filter((sb) => sb.scenes.length > 0);
+      
+      // If target chapter didn't have a storyboard, add it
+      if (!targetSb) {
+        newStoryboards.push(newTargetSb);
+      }
+      
+      updateStoryboards(newStoryboards);
+    },
+    [storyboards, getSb, updateStoryboards]
+  );
+
   const handleToggleSceneSelection = useCallback(
     (sceneId: string) => {
       setSelectedScenes(prev => {
@@ -192,9 +229,44 @@ ${charContext || "无角色"}
   }, [selectedScenes, storyboards, updateStoryboards]);
 
   const handleBatchMove = useCallback(() => {
-    // Placeholder for batch move - to be implemented with target chapter selection
-    console.log("Batch move scenes:", Array.from(selectedScenes));
+    if (selectedScenes.size === 0) return;
+    setShowMoveModal(true);
   }, [selectedScenes]);
+
+  const handleConfirmBatchMove = useCallback(() => {
+    if (selectedScenes.size === 0 || !moveTargetChapterId) return;
+
+    // Collect scenes to move
+    const scenesToMove: NovelStoryboardScene[] = [];
+    const newStoryboards = storyboards.map(sb => {
+      const scenesToKeep = sb.scenes.filter(s => {
+        if (selectedScenes.has(s.id)) {
+          scenesToMove.push(s);
+          return false;
+        }
+        return true;
+      });
+      return { ...sb, scenes: scenesToKeep };
+    }).filter(sb => sb.scenes.length > 0);
+
+    // Add scenes to target chapter
+    const existingTargetSb = newStoryboards.find(sb => sb.chapterId === moveTargetChapterId);
+    if (existingTargetSb) {
+      existingTargetSb.scenes.push(...scenesToMove);
+    } else {
+      newStoryboards.push({
+        id: `storyboard-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        chapterId: moveTargetChapterId,
+        scenes: scenesToMove,
+      });
+    }
+
+    updateStoryboards(newStoryboards);
+    setSelectedScenes(new Set());
+    setIsSelectMode(false);
+    setShowMoveModal(false);
+    setMoveTargetChapterId("");
+  }, [selectedScenes, moveTargetChapterId, storyboards, updateStoryboards]);
 
   const handleAIGenerateAll = useCallback(async () => {
     // Generate storyboard for all chapters that don't have one
@@ -264,6 +336,7 @@ ${charContext || "无角色"}
                 onDeleteScene={(sceneId) => handleDeleteScene(ch.id, sceneId)}
                 onOpenDetail={handleOpenDetail}
                 onToggleSceneSelect={handleToggleSceneSelection}
+                onSceneMove={handleSceneMove}
               />
             );
           })}
@@ -286,6 +359,168 @@ ${charContext || "无角色"}
           }
         }}
       />
+
+      {/* Batch Move Modal */}
+      {showMoveModal && (
+        <div style={modalOverlayStyle}>
+          <div style={modalStyle}>
+            <div style={modalHeaderStyle}>
+              <span style={modalTitleStyle}>移动选中的场景</span>
+              <button
+                onClick={() => {
+                  setShowMoveModal(false);
+                  setMoveTargetChapterId("");
+                }}
+                style={modalCloseButtonStyle}
+              >
+                <X size={14} />
+              </button>
+            </div>
+            <div style={modalBodyStyle}>
+              <p style={modalTextStyle}>
+                选中了 {selectedScenes.size} 个场景，请选择目标章节：
+              </p>
+              <select
+                value={moveTargetChapterId}
+                onChange={(e) => setMoveTargetChapterId(e.target.value)}
+                style={modalSelectStyle}
+              >
+                <option value="">-- 选择目标章节 --</option>
+                {chapters.map((ch) => (
+                  <option key={ch.id} value={ch.id}>
+                    {ch.title || `第 ${ch.order + 1} 章`}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div style={modalFooterStyle}>
+              <button
+                onClick={() => {
+                  setShowMoveModal(false);
+                  setMoveTargetChapterId("");
+                }}
+                style={modalCancelButtonStyle}
+              >
+                取消
+              </button>
+              <button
+                onClick={handleConfirmBatchMove}
+                disabled={!moveTargetChapterId}
+                style={moveTargetChapterId ? modalConfirmButtonStyle : modalConfirmDisabledStyle}
+              >
+                确认移动
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
+
+const modalOverlayStyle: React.CSSProperties = {
+  position: "fixed",
+  top: 0,
+  left: 0,
+  right: 0,
+  bottom: 0,
+  background: "rgba(0,0,0,0.6)",
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  zIndex: 1000,
+};
+
+const modalStyle: React.CSSProperties = {
+  background: "rgba(18,18,16,0.95)",
+  borderRadius: 8,
+  border: "1px solid rgba(197,164,93,0.2)",
+  width: 400,
+  maxWidth: "90vw",
+};
+
+const modalHeaderStyle: React.CSSProperties = {
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "space-between",
+  padding: "14px 16px",
+  borderBottom: "1px solid rgba(197,164,93,0.1)",
+};
+
+const modalTitleStyle: React.CSSProperties = {
+  color: "#c5a45d",
+  fontSize: 14,
+  fontWeight: 600,
+};
+
+const modalCloseButtonStyle: React.CSSProperties = {
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  width: 24,
+  height: 24,
+  background: "transparent",
+  border: "none",
+  borderRadius: 4,
+  color: "rgba(197,164,93,0.5)",
+  cursor: "pointer",
+};
+
+const modalBodyStyle: React.CSSProperties = {
+  padding: "16px",
+};
+
+const modalTextStyle: React.CSSProperties = {
+  margin: "0 0 12px 0",
+  color: "rgba(236,230,210,0.8)",
+  fontSize: 13,
+};
+
+const modalSelectStyle: React.CSSProperties = {
+  width: "100%",
+  padding: "8px 12px",
+  background: "rgba(9,9,8,0.5)",
+  border: "1px solid rgba(197,164,93,0.15)",
+  borderRadius: 4,
+  color: "#ece6d2",
+  fontSize: 13,
+  fontFamily: "inherit",
+  outline: "none",
+  cursor: "pointer",
+};
+
+const modalFooterStyle: React.CSSProperties = {
+  display: "flex",
+  justifyContent: "flex-end",
+  gap: 8,
+  padding: "12px 16px",
+  borderTop: "1px solid rgba(197,164,93,0.1)",
+};
+
+const modalCancelButtonStyle: React.CSSProperties = {
+  padding: "6px 14px",
+  background: "rgba(197,164,93,0.08)",
+  border: "1px solid rgba(197,164,93,0.15)",
+  borderRadius: 4,
+  color: "#c5a45d",
+  fontSize: 12,
+  cursor: "pointer",
+  fontFamily: "inherit",
+};
+
+const modalConfirmButtonStyle: React.CSSProperties = {
+  padding: "6px 14px",
+  background: "rgba(197,164,93,0.15)",
+  border: "1px solid rgba(197,164,93,0.3)",
+  borderRadius: 4,
+  color: "#c5a45d",
+  fontSize: 12,
+  cursor: "pointer",
+  fontFamily: "inherit",
+};
+
+const modalConfirmDisabledStyle: React.CSSProperties = {
+  ...modalConfirmButtonStyle,
+  opacity: 0.5,
+  cursor: "not-allowed",
+};
