@@ -7,6 +7,7 @@ import type { VideobookScene, VideobookCharacter, VideobookEpisode, VideobookAud
 import { getComfyUIBackend } from "../comfyui/comfyui-backend.js";
 import { ComfyUIClient } from "../comfyui/client.js";
 import { getWorkflow, listWorkflows, DEFAULT_WORKFLOW_ID } from "../comfyui/workflows.js";
+import { createImageBackend, createVideoBackend } from "../comfyui/backend-factory.js";
 import { createTask, listTasks, updateTask, getNextPendingTaskSync } from "../services/task-queue.js";
 import type { Task, TaskType } from "../services/task-queue.js";
 import { composePage, writePagesToPdf } from "../services/comic.js";
@@ -23,13 +24,15 @@ function createSceneId(): string {
   return `scene-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
-function backendForWs(ws: StoredVideobookWorkspace) {
-  const wf = getWorkflow(ws.workflowId);
-  return getComfyUIBackend(
-    ws.comfyuiUrl,
-    path.join(import.meta.dirname, "../comfyui/templates", wf.imageTemplate || ""),
-    path.join(import.meta.dirname, "../comfyui/templates", wf.videoTemplate || ""),
-  );
+async function backendForWs(ws: StoredVideobookWorkspace) {
+  const settings = await readStoredSettings();
+  if (ws.comfyuiUrl) {
+    settings.comfyui = { url: ws.comfyuiUrl };
+  }
+  return {
+    image: createImageBackend(settings, ws.comfyuiUrl, ws.workflowId || DEFAULT_WORKFLOW_ID),
+    video: createVideoBackend(settings, ws.comfyuiUrl, ws.workflowId || DEFAULT_WORKFLOW_ID),
+  };
 }
 
 function nowISO(): string {
@@ -397,7 +400,7 @@ export function registerVideobookRoutes(app: Express): void {
       await writeSingleWorkspaceAndUpdateIndex(ws);
 
       try {
-        const backend = backendForWs(ws);
+        const { image: backend } = await backendForWs(ws);
         const prompt = req.body?.prompt || ws.scenes[idx].imagePrompt || ws.scenes[idx].scenePrompt;
         const outputDir = path.join(workspacesDir, "..", "videobook", ws.id, "images");
         const refs = collectReferenceImages(ws.scenes[idx], ws);
@@ -453,7 +456,7 @@ export function registerVideobookRoutes(app: Express): void {
       }
       await writeSingleWorkspaceAndUpdateIndex(ws);
 
-      const backend = backendForWs(ws);
+      const { image: backend } = await backendForWs(ws);
       const outputDir = path.join(workspacesDir, "..", "videobook", ws.id, "images");
       let previousSceneLastFrame: string | null = null;
 
@@ -536,7 +539,7 @@ export function registerVideobookRoutes(app: Express): void {
       await writeSingleWorkspaceAndUpdateIndex(ws);
 
       try {
-        const backend = backendForWs(ws);
+        const { video: backend } = await backendForWs(ws);
         const prompt = req.body?.prompt || ws.scenes[idx].videoPrompt || ws.scenes[idx].scenePrompt;
         const outputDir = path.join(workspacesDir, "..", "videobook", ws.id, "videos");
         const wf = getWorkflow(ws.workflowId);
@@ -578,7 +581,7 @@ export function registerVideobookRoutes(app: Express): void {
       }
       await writeSingleWorkspaceAndUpdateIndex(ws);
 
-      const backend = backendForWs(ws);
+      const { video: backend } = await backendForWs(ws);
       const outputDir = path.join(workspacesDir, "..", "videobook", ws.id, "videos");
 
       for (const sceneId of sceneIds) {
@@ -1608,7 +1611,7 @@ JSON结构：{"utterances":[{"kind":"dialogue|voiceover|sfx","characterId":"角�
           // Try to generate actual image via ComfyUI if available
           if (ws.comfyuiUrl && char.imagePrompt) {
             try {
-              const backend = backendForWs(ws);
+              const { image: backend } = await backendForWs(ws);
               const result = await backend.generateImage({
                 prompt: char.imagePrompt,
                 outputDir,
@@ -1639,7 +1642,7 @@ JSON结构：{"utterances":[{"kind":"dialogue|voiceover|sfx","characterId":"角�
             // Try to generate actual costume image via ComfyUI
             if (ws.comfyuiUrl && generatedPrompt.trim()) {
               try {
-                const backend = backendForWs(ws);
+                const { image: backend } = await backendForWs(ws);
                 const result = await backend.generateImage({
                   prompt: generatedPrompt.trim(),
                   outputDir,
