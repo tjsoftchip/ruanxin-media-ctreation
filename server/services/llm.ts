@@ -1,5 +1,6 @@
 import type { MimoChatPayload, LlmSettings } from "../types.js";
 import { readStoredSettings } from "./storage.js";
+import { fetchWithProxy } from "../proxy.js";
 
 export function isMimoModel(modelName: string): boolean {
   return modelName.startsWith("mimo-");
@@ -29,7 +30,7 @@ export function buildLlmHeaders(apiKey: string): Record<string, string> {
   };
 }
 
-export async function getLlmConfig(req: { headers: Record<string, string | string[] | undefined> }): Promise<LlmSettings> {
+export async function getLlmConfig(req: { headers: Record<string, string | string[] | undefined> }): Promise<LlmSettings & { proxyUrl?: string }> {
   const stored = await readStoredSettings();
   const headerKey = req.headers["x-api-key"];
   const globalKey = (typeof headerKey === "string" && headerKey.trim()) ? headerKey.trim() : stored.apiKey || process.env.MIMO_API_KEY || "";
@@ -37,6 +38,7 @@ export async function getLlmConfig(req: { headers: Record<string, string | strin
   return {
     baseUrl: stored.llm.baseUrl,
     apiKey: llmKey,
-    modelName: stored.llm.modelName
+    modelName: stored.llm.modelName,
+    proxyUrl: stored.proxy?.llm,
   };
 }
