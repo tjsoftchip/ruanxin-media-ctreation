@@ -322,7 +322,7 @@ function StudioApp() {
   const [topbarCollapsed, setTopbarCollapsed] = useState(false);
   const [showDefaultKeyWarning, setShowDefaultKeyWarning] = useState(true);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<"tts" | "llm" | "prompts" | "comfyui">("tts");
+  const [settingsTab, setSettingsTab] = useState<"tts" | "llm" | "prompts" | "comfyui" | "videobook" | "agnes">("tts");
   const [customPrompts, setCustomPrompts] = useState<PromptTemplate[]>(() => {
     try {
       const stored = localStorage.getItem("mimo-custom-prompts");
@@ -340,6 +340,18 @@ function StudioApp() {
   const [ttsProviderName, setTtsProviderName] = useState<string>(() => localStorage.getItem(TTS_PROVIDER_STORAGE_KEY) || "mimo");
   const [ttsProviderBaseUrl, setTtsProviderBaseUrl] = useState("");
   const [ttsProviderModel, setTtsProviderModel] = useState("");
+  const [proxySettings, setProxySettings] = useState({
+    llm: "",
+    image: "",
+    video: "",
+    tts: "",
+  });
+  const [agnesSettings, setAgnesSettings] = useState({
+    apiKey: "",
+    baseUrl: "https://apihub.agnes-ai.com/v1",
+  });
+  const [videobookBackend, setVideobookBackend] = useState<"comfyui" | "agnes">("comfyui");
+  const [agnesTestResult, setAgnesTestResult] = useState<{ ok?: boolean; error?: string } | null>(null);
   const topbarHoverTimerRef = useRef<number | null>(null);
 
   // ---- 有声书导出对话框状态 ----
@@ -394,6 +406,9 @@ function StudioApp() {
     void loadStatus();
     void loadApiSettings();
     void loadWorkspaceList();
+    void loadProxySettings();
+    void loadAgnesSettings();
+    void loadVideobookBackend();
 
     const collapseTimer = window.setTimeout(() => {
       setTopbarCollapsed(true);
@@ -602,6 +617,42 @@ function StudioApp() {
     }
   }
 
+  async function loadProxySettings() {
+    try {
+      const res = await fetch("/api/proxy/settings");
+      if (res.ok) {
+        const data = await res.json();
+        setProxySettings(data);
+      }
+    } catch (error) {
+      console.error("Failed to load proxy settings:", error);
+    }
+  }
+
+  async function loadAgnesSettings() {
+    try {
+      const res = await fetch("/api/agnes/settings");
+      if (res.ok) {
+        const data = await res.json();
+        setAgnesSettings(data);
+      }
+    } catch (error) {
+      console.error("Failed to load Agnes settings:", error);
+    }
+  }
+
+  async function loadVideobookBackend() {
+    try {
+      const res = await fetch("/api/videobook/backend");
+      if (res.ok) {
+        const data = await res.json();
+        setVideobookBackend(data.backend);
+      }
+    } catch (error) {
+      console.error("Failed to load videobook backend:", error);
+    }
+  }
+
   async function saveLlmSettings() {
     const baseUrl = llmBaseUrl.trim() || DEFAULT_LLM_BASE_URL;
     const apiKey = llmApiKey.trim();
@@ -668,6 +719,9 @@ function StudioApp() {
     void saveLlmSettings();
     void saveTtsProviderSettings();
     void saveComfyuiSettings();
+    void saveProxySettings();
+    void saveAgnesSettings();
+    void saveVideobookBackend();
     closeApiKeyModal();
     void loadStatus();
   }
@@ -719,6 +773,70 @@ function StudioApp() {
     }
   }
 
+  async function saveProxySettings() {
+    try {
+      const res = await fetch("/api/proxy/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(proxySettings),
+      });
+      if (res.ok) {
+        alert("代理设置已保存");
+      }
+    } catch (error) {
+      console.error("Failed to save proxy settings:", error);
+    }
+  }
+
+  async function saveAgnesSettings() {
+    try {
+      const res = await fetch("/api/agnes/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(agnesSettings),
+      });
+      if (res.ok) {
+        alert("Agnes 设置已保存");
+      }
+    } catch (error) {
+      console.error("Failed to save Agnes settings:", error);
+    }
+  }
+
+  async function saveVideobookBackend() {
+    try {
+      const res = await fetch("/api/videobook/backend", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ backend: videobookBackend }),
+      });
+      if (res.ok) {
+        alert("漫剧后端已保存");
+      }
+    } catch (error) {
+      console.error("Failed to save videobook backend:", error);
+    }
+  }
+
+  async function testAgnesConnection() {
+    setAgnesTestResult(null);
+    try {
+      const res = await fetch("/api/agnes/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          apiKey: agnesSettings.apiKey,
+          baseUrl: agnesSettings.baseUrl,
+          proxyUrl: proxySettings.image,
+        }),
+      });
+      const data = await res.json();
+      setAgnesTestResult(data);
+    } catch (error) {
+      setAgnesTestResult({ ok: false, error: String(error) });
+    }
+  }
+
   function handleCustomPromptsChange(newPrompts: PromptTemplate[]) {
     setCustomPrompts(newPrompts);
     localStorage.setItem("mimo-custom-prompts", JSON.stringify(newPrompts));
@@ -736,6 +854,9 @@ function StudioApp() {
     setShowApiKeyModal(true);
     // 加载 TTS provider 设置
     void loadTtsProviderSettings();
+    void loadProxySettings();
+    void loadAgnesSettings();
+    void loadVideobookBackend();
   }
 
   function closeApiKeyModal() {
@@ -1792,6 +1913,21 @@ function StudioApp() {
               >
                 ComfyUI
               </button>
+              <button
+                type="button"
+                className={`settings-tab ${settingsTab === "videobook" ? "active" : ""}`}
+                onClick={() => setSettingsTab("videobook")}
+              >
+                <Video size={14} />
+                漫剧后端
+              </button>
+              <button
+                type="button"
+                className={`settings-tab ${settingsTab === "agnes" ? "active" : ""}`}
+                onClick={() => setSettingsTab("agnes")}
+              >
+                Agnes AI
+              </button>
             </div>
             <div className="api-key-modal-body" style={settingsTab === "prompts" ? { overflow: "auto", maxHeight: "calc(100vh - 200px)" } : undefined}>
               {settingsTab === "prompts" ? (
@@ -1842,6 +1978,101 @@ function StudioApp() {
                       </div>
                     </div>
                   )}
+                </div>
+              ) : settingsTab === "videobook" ? (
+                <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                  <p className="api-key-modal-hint">
+                    选择漫剧视频生成的后端服务。
+                  </p>
+                  <label className="api-key-modal-label">视频生成后端</label>
+                  <select
+                    className="api-key-input"
+                    value={videobookBackend}
+                    onChange={(e) => setVideobookBackend(e.target.value as "comfyui" | "agnes")}
+                  >
+                    <option value="comfyui">ComfyUI (本地)</option>
+                    <option value="agnes">Agnes AI (云端)</option>
+                  </select>
+                  <p style={{ fontSize: 11, color: "#888" }}>
+                    选择 ComfyUI 需要本地运行 ComfyUI 服务；选择 Agnes AI 需要配置 Agnes API Key。
+                  </p>
+                </div>
+              ) : settingsTab === "agnes" ? (
+                <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                  <p className="api-key-modal-hint">
+                    配置 Agnes AI 服务。用于视频生成和图像生成。
+                  </p>
+                  <label className="api-key-modal-label">Agnes API Key</label>
+                  <input
+                    type="text"
+                    className="api-key-input"
+                    value={agnesSettings.apiKey}
+                    onChange={(e) => setAgnesSettings({ ...agnesSettings, apiKey: e.target.value })}
+                    placeholder="输入 Agnes API Key"
+                    spellCheck={false}
+                  />
+                  <label className="api-key-modal-label">Base URL</label>
+                  <input
+                    type="text"
+                    className="api-key-input"
+                    value={agnesSettings.baseUrl}
+                    onChange={(e) => setAgnesSettings({ ...agnesSettings, baseUrl: e.target.value })}
+                    placeholder="https://apihub.agnes-ai.com/v1"
+                    spellCheck={false}
+                  />
+                  <button
+                    type="button"
+                    className="action-btn"
+                    onClick={() => void testAgnesConnection()}
+                  >
+                    测试连接
+                  </button>
+                  {agnesTestResult && (
+                    <p style={{ fontSize: 12, color: agnesTestResult.ok ? "#4ade80" : "#f87171" }}>
+                      {agnesTestResult.ok ? "连接成功" : `连接失败: ${agnesTestResult.error}`}
+                    </p>
+                  )}
+                  <hr style={{ border: "none", borderTop: "1px solid #333", margin: "8px 0" }} />
+                  <label className="api-key-modal-label">代理地址（可选）</label>
+                  <p style={{ fontSize: 11, color: "#888", marginTop: -8 }}>
+                    用于绕过网络限制，留空直连。格式：http://host:port
+                  </p>
+                  <label className="api-key-modal-label" style={{ fontSize: 11 }}>图像生成代理</label>
+                  <input
+                    type="text"
+                    className="api-key-input"
+                    value={proxySettings.image}
+                    onChange={(e) => setProxySettings({ ...proxySettings, image: e.target.value })}
+                    placeholder="http://host:port (可选)"
+                    spellCheck={false}
+                  />
+                  <label className="api-key-modal-label" style={{ fontSize: 11 }}>视频生成代理</label>
+                  <input
+                    type="text"
+                    className="api-key-input"
+                    value={proxySettings.video}
+                    onChange={(e) => setProxySettings({ ...proxySettings, video: e.target.value })}
+                    placeholder="http://host:port (可选)"
+                    spellCheck={false}
+                  />
+                  <label className="api-key-modal-label" style={{ fontSize: 11 }}>LLM 代理</label>
+                  <input
+                    type="text"
+                    className="api-key-input"
+                    value={proxySettings.llm}
+                    onChange={(e) => setProxySettings({ ...proxySettings, llm: e.target.value })}
+                    placeholder="http://host:port (可选)"
+                    spellCheck={false}
+                  />
+                  <label className="api-key-modal-label" style={{ fontSize: 11 }}>TTS 代理</label>
+                  <input
+                    type="text"
+                    className="api-key-input"
+                    value={proxySettings.tts}
+                    onChange={(e) => setProxySettings({ ...proxySettings, tts: e.target.value })}
+                    placeholder="http://host:port (可选)"
+                    spellCheck={false}
+                  />
                 </div>
               ) : settingsTab === "tts" ? (
                 <>
