@@ -82,6 +82,19 @@ export type StoredSettings = {
     apiKey?: string;
   };
   comfyui?: { url: string };
+  proxy?: {
+    llm?: string;
+    image?: string;
+    video?: string;
+    tts?: string;
+  };
+  agnes?: {
+    apiKey?: string;
+    baseUrl?: string;
+  };
+  videobook?: {
+    backend?: "comfyui" | "agnes";
+  };
 };
 
 // ====== 有声书类型 ======
