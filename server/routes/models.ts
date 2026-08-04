@@ -1,4 +1,5 @@
 import type { Express, NextFunction } from "express";
+import { fetchWithProxy } from "../proxy.js";
 import { readStoredSettings } from "../services/storage.js";
 import { getLlmConfig } from "../services/llm.js";
 
@@ -11,14 +12,19 @@ export function registerModelsRoutes(app: Express): void {
       const baseUrl = (typeof req.body?.baseUrl === "string" && req.body.baseUrl.trim()) ? req.body.baseUrl.trim().replace(/\/+$/, "") : stored.llm.baseUrl.replace(/\/+$/, "");
       const apiKey = (typeof req.body?.apiKey === "string" && req.body.apiKey.trim()) ? req.body.apiKey.trim() : (stored.llm.apiKey || globalKey);
       const modelsUrl = `${baseUrl}/models`;
+      const proxyUrl = stored.proxy?.llm;
 
-      const response = await fetch(modelsUrl, {
-        method: "GET",
-        headers: {
-          "Authorization": `Bearer ${apiKey}`,
-          "Content-Type": "application/json"
-        }
-      });
+      const response = await fetchWithProxy(
+        modelsUrl,
+        {
+          method: "GET",
+          headers: {
+            "Authorization": `Bearer ${apiKey}`,
+            "Content-Type": "application/json"
+          }
+        },
+        proxyUrl
+      );
 
       if (!response.ok) {
         const body = await response.text().catch(() => "");
