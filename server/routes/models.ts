@@ -12,7 +12,7 @@ export function registerModelsRoutes(app: Express): void {
       const baseUrl = (typeof req.body?.baseUrl === "string" && req.body.baseUrl.trim()) ? req.body.baseUrl.trim().replace(/\/+$/, "") : stored.llm.baseUrl.replace(/\/+$/, "");
       const apiKey = (typeof req.body?.apiKey === "string" && req.body.apiKey.trim()) ? req.body.apiKey.trim() : (stored.llm.apiKey || globalKey);
       const modelsUrl = `${baseUrl}/models`;
-      const proxyUrl = stored.proxy?.llm;
+      const proxyUrl = stored.proxy?.url && stored.proxy?.applyTo?.llm ? stored.proxy.url : undefined;
 
       const response = await fetchWithProxy(
         modelsUrl,

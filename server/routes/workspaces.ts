@@ -6,6 +6,7 @@ import { addWorkspaceToIndex, updateWorkspace, removeWorkspaceFromIndex, normali
 import { resolveWorkspaceAudioUrls, resolveCharacterAudioUrlsOnly, resolveAudioDataUrl, saveAudioToFile, AUDIO_FILE_PREFIX, resolveCharacterAudioUrls } from "../services/audio.js";
 import { createId, normalizeWorkspaceName } from "../services/fs.js";
 import { getLlmConfig, buildLlmHeaders, buildLlmPayload } from "../services/llm.js";
+import { fetchWithProxy } from "../proxy.js";
 import { getCustomPrompt } from "./prompts.js";
 import { parseJson, extractMessageContent, resolveVoiceMimeType, maxAudioBytes } from "../util.js";
 import type { StoredWorkspace, StoredAudiobookWorkspace, StoredBoardWorkspace, StoredVideobookWorkspace, WorkspaceIndex, SmartWorkspacePlan, SmartWorkspaceSegment, MimoChatPayload, AudiobookCharacter, VideobookScene, VideobookCharacter, VideobookEpisode, VideobookAudioSource } from "../types.js";
@@ -442,11 +443,11 @@ export function registerWorkspacesRoutes(app: Express): void {
         top_p: 0.9
       };
 
-      const upstreamResponse = await fetch(`${llm.baseUrl}/chat/completions`, {
+      const upstreamResponse = await fetchWithProxy(`${llm.baseUrl}/chat/completions`, {
         method: "POST",
         headers: buildLlmHeaders(llm.apiKey),
         body: JSON.stringify(payload)
-      });
+      }, llm.proxyUrl);
 
       const responseText = await upstreamResponse.text();
       const elapsedMs = Date.now() - startedAt;

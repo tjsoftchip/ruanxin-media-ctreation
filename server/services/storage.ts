@@ -805,6 +805,45 @@ export function normalizeStoredSettings(value: unknown): StoredSettings {
     if (url) comfyui = { url };
   }
 
+  let proxy: StoredSettings["proxy"];
+  const proxyRaw = candidate.proxy;
+  if (proxyRaw && typeof proxyRaw === "object") {
+    const p = proxyRaw as Record<string, unknown>;
+    const url = typeof p.url === "string" ? p.url.trim() : "";
+    const applyToRaw = p.applyTo;
+    if (applyToRaw && typeof applyToRaw === "object") {
+      const a = applyToRaw as Record<string, unknown>;
+      proxy = {
+        url,
+        applyTo: {
+          llm: Boolean(a.llm),
+          image: Boolean(a.image),
+          video: Boolean(a.video),
+          tts: Boolean(a.tts),
+        },
+      };
+    } else if (url) {
+      proxy = { url, applyTo: { llm: false, image: false, video: false, tts: false } };
+    }
+  }
+
+  let agnes: StoredSettings["agnes"];
+  const agnesRaw = candidate.agnes;
+  if (agnesRaw && typeof agnesRaw === "object") {
+    const a = agnesRaw as Record<string, unknown>;
+    const apiKey = typeof a.apiKey === "string" ? a.apiKey.trim() : "";
+    const baseUrl = typeof a.baseUrl === "string" && a.baseUrl.trim() ? a.baseUrl.trim() : "https://apihub.agnes-ai.com/v1";
+    if (apiKey || baseUrl) agnes = { apiKey, baseUrl };
+  }
+
+  let videobook: StoredSettings["videobook"];
+  const videobookRaw = candidate.videobook;
+  if (videobookRaw && typeof videobookRaw === "object") {
+    const v = videobookRaw as Record<string, unknown>;
+    const backend = v.backend === "agnes" ? "agnes" : "comfyui";
+    videobook = { backend };
+  }
+
   return {
     ...(apiKey ? { apiKey } : {}),
     ...(apiEndpoint ? { apiEndpoint } : {}),
@@ -812,6 +851,9 @@ export function normalizeStoredSettings(value: unknown): StoredSettings {
     prompts,
     ...(ttsProvider ? { ttsProvider } : {}),
     ...(comfyui ? { comfyui } : {}),
+    ...(proxy ? { proxy } : {}),
+    ...(agnes ? { agnes } : {}),
+    ...(videobook ? { videobook } : {}),
   };
 }
 

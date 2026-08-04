@@ -1,5 +1,6 @@
 import type { Express, NextFunction } from "express";
 import { getLlmConfig, buildLlmPayload, buildLlmHeaders, isMimoModel } from "../services/llm.js";
+import { fetchWithProxy } from "../proxy.js";
 import { parseJson } from "../util.js";
 import type { MimoResponse } from "../types.js";
 
@@ -33,11 +34,11 @@ export function registerLlmRoutes(app: Express): void {
 
       let upstreamResponse;
       try {
-        upstreamResponse = await fetch(`${llm.baseUrl}/chat/completions`, {
+        upstreamResponse = await fetchWithProxy(`${llm.baseUrl}/chat/completions`, {
           method: "POST",
           headers: buildLlmHeaders(llm.apiKey),
           body: JSON.stringify(payload)
-        });
+        }, llm.proxyUrl);
       } catch (fetchError) {
         const detail = fetchError instanceof Error ? fetchError.message : String(fetchError);
         res.status(502).json({ error: `无法连接LLM服务 (${llm.baseUrl})`, details: detail });
@@ -96,11 +97,11 @@ export function registerLlmRoutes(app: Express): void {
 
       let upstreamResponse;
       try {
-        upstreamResponse = await fetch(`${llm.baseUrl}/chat/completions`, {
+        upstreamResponse = await fetchWithProxy(`${llm.baseUrl}/chat/completions`, {
           method: "POST",
           headers: buildLlmHeaders(llm.apiKey),
           body: JSON.stringify(payload)
-        });
+        }, llm.proxyUrl);
       } catch (fetchError) {
         const detail = fetchError instanceof Error ? fetchError.message : String(fetchError);
         res.status(502).json({ error: `无法连接LLM服务 (${llm.baseUrl})`, details: detail });

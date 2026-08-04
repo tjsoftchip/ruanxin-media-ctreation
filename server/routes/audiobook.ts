@@ -18,6 +18,7 @@ import {
 } from "../services/audio.js";
 import { createId } from "../services/fs.js";
 import { getLlmConfig, buildLlmHeaders, buildLlmPayload, isMimoModel } from "../services/llm.js";
+import { fetchWithProxy } from "../proxy.js";
 import { getCustomPrompt } from "./prompts.js";
 import { parseJson, extractMessageContent, extractAudioData, resolveVoiceMimeType, maxAudioBytes, type SegmentedLine } from "../util.js";
 import type {
@@ -96,7 +97,7 @@ function parseNovelTextWithRegex(novelText: string): SegmentedLine[] {
   return results;
 }
 
-async function segmentAudiobookTextWithLLM(novelText: string, llm: LlmSettings): Promise<SegmentedLine[]> {
+async function segmentAudiobookTextWithLLM(novelText: string, llm: LlmSettings & { proxyUrl?: string }): Promise<SegmentedLine[]> {
   const customPrompt = await getCustomPrompt("audiobook-segmentation");
   const defaultSystemContent = [
     "你是专业的有声书文稿切分助手。",
@@ -138,11 +139,11 @@ async function segmentAudiobookTextWithLLM(novelText: string, llm: LlmSettings):
       { role: "user", content: userContent }
     ], { temperature: 0.1, top_p: 0.8 });
 
-  const upstreamResponse = await fetch(`${llm.baseUrl}/chat/completions`, {
+  const upstreamResponse = await fetchWithProxy(`${llm.baseUrl}/chat/completions`, {
     method: "POST",
     headers: buildLlmHeaders(llm.apiKey),
     body: JSON.stringify(payload)
-  });
+  }, llm.proxyUrl);
 
   const responseText = await upstreamResponse.text();
   if (!upstreamResponse.ok) {
@@ -184,7 +185,7 @@ function parseSegmentationResult(content: string): SegmentedLine[] {
     .filter(Boolean) as SegmentedLine[];
 }
 
-async function segmentNovelText(novelText: string, llm: LlmSettings | null): Promise<SegmentedLine[]> {
+async function segmentNovelText(novelText: string, llm: (LlmSettings & { proxyUrl?: string }) | null): Promise<SegmentedLine[]> {
   if (llm?.apiKey) {
     try {
       return await segmentAudiobookTextWithLLM(novelText, llm);
@@ -197,7 +198,7 @@ async function segmentNovelText(novelText: string, llm: LlmSettings | null): Pro
 
 async function optimizeAudiobookCharacterVoiceDescription(
   character: AudiobookCharacter,
-  llm: LlmSettings
+  llm: LlmSettings & { proxyUrl?: string }
 ): Promise<string> {
   const customPrompt = await getCustomPrompt("audiobook-voice-description-optimize");
   const defaultSystemContent = [
@@ -240,11 +241,11 @@ async function optimizeAudiobookCharacterVoiceDescription(
       { role: "user", content: userContent }
     ], { temperature: 0.2, top_p: 0.8 });
 
-  const upstreamResponse = await fetch(`${llm.baseUrl}/chat/completions`, {
+  const upstreamResponse = await fetchWithProxy(`${llm.baseUrl}/chat/completions`, {
     method: "POST",
     headers: buildLlmHeaders(llm.apiKey),
     body: JSON.stringify(payload)
-  });
+  }, llm.proxyUrl);
 
   const responseText = await upstreamResponse.text();
   if (!upstreamResponse.ok) {
@@ -1023,11 +1024,11 @@ export function registerAudiobookRoutes(app: Express): void {
 
         let upstreamResponse;
         try {
-          upstreamResponse = await fetch(`${llm.baseUrl}/chat/completions`, {
+          upstreamResponse = await fetchWithProxy(`${llm.baseUrl}/chat/completions`, {
             method: "POST",
             headers: buildLlmHeaders(llm.apiKey),
             body: JSON.stringify(payload)
-          });
+          }, llm.proxyUrl);
         } catch (fetchError) {
           const detail = fetchError instanceof Error ? fetchError.message : String(fetchError);
           res.status(502).json({ error: `无法连接LLM服务 (${llm.baseUrl})，请检查LLM服务是否已启动。`, details: detail });
@@ -1154,11 +1155,11 @@ ${chapter.novelText}
 
       let upstreamResponse;
       try {
-        upstreamResponse = await fetch(`${llm.baseUrl}/chat/completions`, {
+        upstreamResponse = await fetchWithProxy(`${llm.baseUrl}/chat/completions`, {
           method: "POST",
           headers: buildLlmHeaders(llm.apiKey),
           body: JSON.stringify(payload)
-        });
+        }, llm.proxyUrl);
       } catch (fetchError) {
         const detail = fetchError instanceof Error ? fetchError.message : String(fetchError);
         res.status(502).json({ error: `无法连接LLM服务 (${llm.baseUrl})，请检查LLM服务是否已启动。`, details: detail });
@@ -1300,17 +1301,12 @@ ${chapter.novelText}
         target.voiceError = undefined;
       });
 
-      let optimizedVoiceDescription: string;
+      let optimizedVoiceDescription: string | null = null;
       try {
         optimizedVoiceDescription = await optimizeAudiobookCharacterVoiceDescription(character, llm);
       } catch (error) {
-        const errorMessage = error instanceof Error ? error.message : "音色描述优化失败";
-        const updatedCharacter = await updateAudiobookCharacter(req.params.id, req.params.charId, (target) => {
-          target.voiceStatus = "error";
-          target.voiceError = errorMessage;
-        });
-        res.status(502).json({ error: updatedCharacter.voiceError });
-        return;
+        // LLM优化失败时使用原始描述继续生成，不阻断流程
+        console.warn("音色描述优化失败，使用原始描述:", error instanceof Error ? error.message : error);
       }
 
       if (optimizedVoiceDescription && optimizedVoiceDescription !== character.voiceDescription) {

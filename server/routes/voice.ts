@@ -1,5 +1,6 @@
 import type { Express, NextFunction } from "express";
 import { getLlmConfig, buildLlmHeaders } from "../services/llm.js";
+import { fetchWithProxy } from "../proxy.js";
 import { getCustomPrompt } from "./prompts.js";
 import { parseJson, extractMessageContent } from "../util.js";
 
@@ -55,11 +56,11 @@ export function registerVoiceRoutes(app: Express): void {
         temperature: 0.6
       };
 
-      const upstreamResponse = await fetch(`${llm.baseUrl}/chat/completions`, {
+      const upstreamResponse = await fetchWithProxy(`${llm.baseUrl}/chat/completions`, {
         method: "POST",
         headers: buildLlmHeaders(llm.apiKey),
         body: JSON.stringify(payload)
-      });
+      }, llm.proxyUrl);
 
       const responseText = await upstreamResponse.text();
       const elapsedMs = Date.now() - startedAt;
@@ -150,11 +151,11 @@ export function registerVoiceRoutes(app: Express): void {
         top_p: 0.9
       };
 
-      const upstreamResponse = await fetch(`${llm.baseUrl}/chat/completions`, {
+      const upstreamResponse = await fetchWithProxy(`${llm.baseUrl}/chat/completions`, {
         method: "POST",
         headers: buildLlmHeaders(llm.apiKey),
         body: JSON.stringify(payload)
-      });
+      }, llm.proxyUrl);
 
       const responseText = await upstreamResponse.text();
       const elapsedMs = Date.now() - startedAt;

@@ -39,6 +39,6 @@ export async function getLlmConfig(req: { headers: Record<string, string | strin
     baseUrl: stored.llm.baseUrl,
     apiKey: llmKey,
     modelName: stored.llm.modelName,
-    proxyUrl: stored.proxy?.llm,
+    proxyUrl: stored.proxy?.url && stored.proxy?.applyTo?.llm ? stored.proxy.url : undefined,
   };
 }

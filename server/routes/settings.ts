@@ -158,19 +158,22 @@ export function registerSettingsRoutes(app: Express): void {
   app.get("/api/proxy/settings", async (_req, res, next) => {
     try {
       const stored = await readStoredSettings();
-      res.json(stored.proxy || { llm: "", image: "", video: "", tts: "" });
+      res.json(stored.proxy || { url: "", applyTo: { llm: false, image: false, video: false, tts: false } });
     } catch (error) { next(error); }
   });
 
   app.put("/api/proxy/settings", async (req, res, next) => {
     try {
       const stored = await readStoredSettings();
-      const body = req.body as Record<string, string>;
+      const body = req.body as { url?: string; applyTo?: { llm?: boolean; image?: boolean; video?: boolean; tts?: boolean } };
       const proxy = {
-        llm: typeof body.llm === "string" ? body.llm.trim() : "",
-        image: typeof body.image === "string" ? body.image.trim() : "",
-        video: typeof body.video === "string" ? body.video.trim() : "",
-        tts: typeof body.tts === "string" ? body.tts.trim() : "",
+        url: typeof body.url === "string" ? body.url.trim() : "",
+        applyTo: {
+          llm: Boolean(body.applyTo?.llm),
+          image: Boolean(body.applyTo?.image),
+          video: Boolean(body.applyTo?.video),
+          tts: Boolean(body.applyTo?.tts),
+        },
       };
       const merged: StoredSettings = { ...stored, proxy };
       await mkdir(dataDir, { recursive: true });
@@ -209,7 +212,7 @@ export function registerSettingsRoutes(app: Express): void {
       const stored = await readStoredSettings();
       const apiKey = req.body?.apiKey || stored.agnes?.apiKey;
       const baseUrl = req.body?.baseUrl || stored.agnes?.baseUrl || "https://apihub.agnes-ai.com/v1";
-      const proxyUrl = req.body?.proxyUrl || stored.proxy?.image;
+      const proxyUrl = stored.proxy?.url && stored.proxy?.applyTo?.image ? stored.proxy.url : undefined;
 
       if (!apiKey) {
         res.status(400).json({ error: "API Key is required" });

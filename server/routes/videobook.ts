@@ -1190,17 +1190,18 @@ export function registerVideobookRoutes(app: Express): void {
 
   async function callLLM(systemPrompt: string, userMessage: string): Promise<string> {
     const { getLlmConfig, buildLlmPayload, buildLlmHeaders } = await import("../services/llm.js");
+    const { fetchWithProxy } = await import("../proxy.js");
     const llm = await getLlmConfig({ headers: {} });
     if (!llm.apiKey) throw new Error("LLM 未配置，请先在设置中配置 API Key。");
     const payload = buildLlmPayload(llm.modelName, [
       { role: "system", content: systemPrompt },
       { role: "user", content: userMessage },
     ]);
-    const res = await fetch(`${llm.baseUrl}/chat/completions`, {
+    const res = await fetchWithProxy(`${llm.baseUrl}/chat/completions`, {
       method: "POST",
       headers: buildLlmHeaders(llm.apiKey),
       body: JSON.stringify(payload),
-    });
+    }, llm.proxyUrl);
     if (!res.ok) {
       const text = await res.text().catch(() => "");
       throw new Error(`LLM 调用失败 (${res.status}): ${text.slice(0, 200)}`);

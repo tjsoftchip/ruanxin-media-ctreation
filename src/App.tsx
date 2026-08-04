@@ -322,7 +322,7 @@ function StudioApp() {
   const [topbarCollapsed, setTopbarCollapsed] = useState(false);
   const [showDefaultKeyWarning, setShowDefaultKeyWarning] = useState(true);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<"tts" | "llm" | "prompts" | "comfyui" | "videobook" | "agnes">("tts");
+  const [settingsTab, setSettingsTab] = useState<"tts" | "llm" | "prompts" | "comfyui" | "videobook" | "agnes" | "proxy">("tts");
   const [customPrompts, setCustomPrompts] = useState<PromptTemplate[]>(() => {
     try {
       const stored = localStorage.getItem("mimo-custom-prompts");
@@ -341,10 +341,13 @@ function StudioApp() {
   const [ttsProviderBaseUrl, setTtsProviderBaseUrl] = useState("");
   const [ttsProviderModel, setTtsProviderModel] = useState("");
   const [proxySettings, setProxySettings] = useState({
-    llm: "",
-    image: "",
-    video: "",
-    tts: "",
+    url: "",
+    applyTo: {
+      llm: false,
+      image: false,
+      video: false,
+      tts: false,
+    },
   });
   const [agnesSettings, setAgnesSettings] = useState({
     apiKey: "",
@@ -352,6 +355,8 @@ function StudioApp() {
   });
   const [videobookBackend, setVideobookBackend] = useState<"comfyui" | "agnes">("comfyui");
   const [agnesTestResult, setAgnesTestResult] = useState<{ ok?: boolean; error?: string } | null>(null);
+  const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
+  const saveSuccessTimerRef = useRef<number | null>(null);
   const topbarHoverTimerRef = useRef<number | null>(null);
 
   // ---- 有声书导出对话框状态 ----
@@ -719,9 +724,6 @@ function StudioApp() {
     void saveLlmSettings();
     void saveTtsProviderSettings();
     void saveComfyuiSettings();
-    void saveProxySettings();
-    void saveAgnesSettings();
-    void saveVideobookBackend();
     closeApiKeyModal();
     void loadStatus();
   }
@@ -775,14 +777,12 @@ function StudioApp() {
 
   async function saveProxySettings() {
     try {
-      const res = await fetch("/api/proxy/settings", {
+      await fetch("/api/proxy/settings", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(proxySettings),
       });
-      if (res.ok) {
-        alert("代理设置已保存");
-      }
+      showSaveSuccess("代理设置已保存");
     } catch (error) {
       console.error("Failed to save proxy settings:", error);
     }
@@ -790,14 +790,12 @@ function StudioApp() {
 
   async function saveAgnesSettings() {
     try {
-      const res = await fetch("/api/agnes/settings", {
+      await fetch("/api/agnes/settings", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(agnesSettings),
       });
-      if (res.ok) {
-        alert("Agnes 设置已保存");
-      }
+      showSaveSuccess("Agnes 设置已保存");
     } catch (error) {
       console.error("Failed to save Agnes settings:", error);
     }
@@ -805,14 +803,12 @@ function StudioApp() {
 
   async function saveVideobookBackend() {
     try {
-      const res = await fetch("/api/videobook/backend", {
+      await fetch("/api/videobook/backend", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ backend: videobookBackend }),
       });
-      if (res.ok) {
-        alert("漫剧后端已保存");
-      }
+      showSaveSuccess("漫剧后端已保存");
     } catch (error) {
       console.error("Failed to save videobook backend:", error);
     }
@@ -827,7 +823,6 @@ function StudioApp() {
         body: JSON.stringify({
           apiKey: agnesSettings.apiKey,
           baseUrl: agnesSettings.baseUrl,
-          proxyUrl: proxySettings.image,
         }),
       });
       const data = await res.json();
@@ -846,6 +841,12 @@ function StudioApp() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(newPrompts),
     }).catch((err) => console.warn("[prompts] failed to sync to server", err));
+  }
+
+  function showSaveSuccess(msg: string) {
+    setSaveSuccess(msg);
+    if (saveSuccessTimerRef.current) clearTimeout(saveSuccessTimerRef.current);
+    saveSuccessTimerRef.current = window.setTimeout(() => setSaveSuccess(null), 2000);
   }
 
   function openApiKeyModal() {
@@ -1928,6 +1929,13 @@ function StudioApp() {
               >
                 Agnes AI
               </button>
+              <button
+                type="button"
+                className={`settings-tab ${settingsTab === "proxy" ? "active" : ""}`}
+                onClick={() => setSettingsTab("proxy")}
+              >
+                代理服务
+              </button>
             </div>
             <div className="api-key-modal-body" style={settingsTab === "prompts" ? { overflow: "auto", maxHeight: "calc(100vh - 200px)" } : undefined}>
               {settingsTab === "prompts" ? (
@@ -2032,47 +2040,48 @@ function StudioApp() {
                       {agnesTestResult.ok ? "连接成功" : `连接失败: ${agnesTestResult.error}`}
                     </p>
                   )}
-                  <hr style={{ border: "none", borderTop: "1px solid #333", margin: "8px 0" }} />
-                  <label className="api-key-modal-label">代理地址（可选）</label>
-                  <p style={{ fontSize: 11, color: "#888", marginTop: -8 }}>
-                    用于绕过网络限制，留空直连。格式：http://host:port
+                </div>
+              ) : settingsTab === "proxy" ? (
+                <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                  <p className="api-key-modal-hint">
+                    配置全局代理服务。填写代理地址后，勾选需要使用代理的服务。
                   </p>
-                  <label className="api-key-modal-label" style={{ fontSize: 11 }}>图像生成代理</label>
+                  <label className="api-key-modal-label">代理地址</label>
                   <input
                     type="text"
                     className="api-key-input"
-                    value={proxySettings.image}
-                    onChange={(e) => setProxySettings({ ...proxySettings, image: e.target.value })}
-                    placeholder="http://host:port (可选)"
+                    value={proxySettings.url}
+                    onChange={(e) => setProxySettings({ ...proxySettings, url: e.target.value })}
+                    placeholder="http://host:port"
                     spellCheck={false}
                   />
-                  <label className="api-key-modal-label" style={{ fontSize: 11 }}>视频生成代理</label>
-                  <input
-                    type="text"
-                    className="api-key-input"
-                    value={proxySettings.video}
-                    onChange={(e) => setProxySettings({ ...proxySettings, video: e.target.value })}
-                    placeholder="http://host:port (可选)"
-                    spellCheck={false}
-                  />
-                  <label className="api-key-modal-label" style={{ fontSize: 11 }}>LLM 代理</label>
-                  <input
-                    type="text"
-                    className="api-key-input"
-                    value={proxySettings.llm}
-                    onChange={(e) => setProxySettings({ ...proxySettings, llm: e.target.value })}
-                    placeholder="http://host:port (可选)"
-                    spellCheck={false}
-                  />
-                  <label className="api-key-modal-label" style={{ fontSize: 11 }}>TTS 代理</label>
-                  <input
-                    type="text"
-                    className="api-key-input"
-                    value={proxySettings.tts}
-                    onChange={(e) => setProxySettings({ ...proxySettings, tts: e.target.value })}
-                    placeholder="http://host:port (可选)"
-                    spellCheck={false}
-                  />
+                  <p style={{ fontSize: 11, color: "#888", marginTop: -8 }}>
+                    用于绕过网络限制，留空直连。
+                  </p>
+                  <hr style={{ border: "none", borderTop: "1px solid #333", margin: "8px 0" }} />
+                  <label className="api-key-modal-label">应用到以下服务</label>
+                  {([
+                    ["llm", "LLM 语言模型"],
+                    ["tts", "TTS 语音合成"],
+                    ["image", "图像生成"],
+                    ["video", "视频生成"],
+                  ] as const).map(([key, label]) => (
+                    <label key={key} style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer", fontSize: 13, color: "#ccc" }}>
+                      <input
+                        type="checkbox"
+                        checked={proxySettings.applyTo[key]}
+                        onChange={(e) => setProxySettings({
+                          ...proxySettings,
+                          applyTo: { ...proxySettings.applyTo, [key]: e.target.checked },
+                        })}
+                        style={{ width: 16, height: 16, accentColor: "#c5a45d" }}
+                      />
+                      {label}
+                    </label>
+                  ))}
+                  <p style={{ fontSize: 11, color: "#888" }}>
+                    勾选的服务将通过上述代理地址发起请求。
+                  </p>
                 </div>
               ) : settingsTab === "tts" ? (
                 <>
@@ -2238,12 +2247,40 @@ function StudioApp() {
                 {settingsTab === "prompts" ? "关闭" : "取消"}
               </button>
               {settingsTab !== "prompts" && (
-                <button type="button" className="api-key-btn-save" onClick={saveApiKey}>
+                <button type="button" className="api-key-btn-save" onClick={async () => {
+                  if (settingsTab === "proxy") {
+                    await saveProxySettings();
+                  } else if (settingsTab === "agnes") {
+                    await saveAgnesSettings();
+                  } else if (settingsTab === "videobook") {
+                    await saveVideobookBackend();
+                  } else {
+                    await saveApiKey();
+                  }
+                }}>
                   保存
                 </button>
               )}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Save success toast */}
+      {saveSuccess && (
+        <div style={{
+          position: "fixed",
+          bottom: 24,
+          right: 24,
+          background: "#2d5a3d",
+          color: "#4ade80",
+          padding: "10px 20px",
+          borderRadius: 8,
+          fontSize: 13,
+          zIndex: 10000,
+          boxShadow: "0 4px 12px rgba(0,0,0,0.4)",
+        }}>
+          {saveSuccess}
         </div>
       )}
 

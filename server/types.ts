@@ -83,10 +83,13 @@ export type StoredSettings = {
   };
   comfyui?: { url: string };
   proxy?: {
-    llm?: string;
-    image?: string;
-    video?: string;
-    tts?: string;
+    url: string;
+    applyTo: {
+      llm: boolean;
+      image: boolean;
+      video: boolean;
+      tts: boolean;
+    };
   };
   agnes?: {
     apiKey?: string;
