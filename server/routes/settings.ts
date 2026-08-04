@@ -6,6 +6,7 @@ import { dataDir, settingsFilePath, DEFAULT_LLM_BASE_URL, DEFAULT_LLM_MODEL } fr
 import { getDefaultTtsProviderSettings } from "../providers/index.js";
 import type { ApiSettings, LlmSettings, StoredSettings } from "../types.js";
 import { mimoEndpoint, maxAudioBytes, allowedMimeTypes } from "../util.js";
+import { fetchWithProxy } from "../proxy.js";
 
 export function registerSettingsRoutes(app: Express): void {
   app.get("/api/status", (_req, res) => {
@@ -150,6 +151,103 @@ export function registerSettingsRoutes(app: Express): void {
       await mkdir(dataDir, { recursive: true });
       await writeJsonFile(settingsFilePath, merged);
       res.json({ url });
+    } catch (error) { next(error); }
+  });
+
+  // Proxy settings
+  app.get("/api/proxy/settings", async (_req, res, next) => {
+    try {
+      const stored = await readStoredSettings();
+      res.json(stored.proxy || { llm: "", image: "", video: "", tts: "" });
+    } catch (error) { next(error); }
+  });
+
+  app.put("/api/proxy/settings", async (req, res, next) => {
+    try {
+      const stored = await readStoredSettings();
+      const body = req.body as Record<string, string>;
+      const proxy = {
+        llm: typeof body.llm === "string" ? body.llm.trim() : "",
+        image: typeof body.image === "string" ? body.image.trim() : "",
+        video: typeof body.video === "string" ? body.video.trim() : "",
+        tts: typeof body.tts === "string" ? body.tts.trim() : "",
+      };
+      const merged: StoredSettings = { ...stored, proxy };
+      await mkdir(dataDir, { recursive: true });
+      await writeJsonFile(settingsFilePath, merged);
+      res.json(proxy);
+    } catch (error) { next(error); }
+  });
+
+  // Agnes AI settings
+  app.get("/api/agnes/settings", async (_req, res, next) => {
+    try {
+      const stored = await readStoredSettings();
+      res.json(stored.agnes || { apiKey: "", baseUrl: "https://apihub.agnes-ai.com/v1" });
+    } catch (error) { next(error); }
+  });
+
+  app.put("/api/agnes/settings", async (req, res, next) => {
+    try {
+      const stored = await readStoredSettings();
+      const body = req.body as { apiKey?: string; baseUrl?: string };
+      const agnes = {
+        apiKey: typeof body.apiKey === "string" ? body.apiKey.trim() : "",
+        baseUrl: typeof body.baseUrl === "string" && body.baseUrl.trim()
+          ? body.baseUrl.trim()
+          : "https://apihub.agnes-ai.com/v1",
+      };
+      const merged: StoredSettings = { ...stored, agnes };
+      await mkdir(dataDir, { recursive: true });
+      await writeJsonFile(settingsFilePath, merged);
+      res.json(agnes);
+    } catch (error) { next(error); }
+  });
+
+  app.post("/api/agnes/test", async (req, res, next) => {
+    try {
+      const stored = await readStoredSettings();
+      const apiKey = req.body?.apiKey || stored.agnes?.apiKey;
+      const baseUrl = req.body?.baseUrl || stored.agnes?.baseUrl || "https://apihub.agnes-ai.com/v1";
+      const proxyUrl = req.body?.proxyUrl || stored.proxy?.image;
+
+      if (!apiKey) {
+        res.status(400).json({ error: "API Key is required" });
+        return;
+      }
+
+      const response = await fetchWithProxy(
+        `${baseUrl}/models`,
+        {
+          method: "GET",
+          headers: { "Authorization": `Bearer ${apiKey}` },
+        },
+        proxyUrl
+      );
+
+      res.json({ ok: response.ok, status: response.status });
+    } catch (error) {
+      res.json({ ok: false, error: error instanceof Error ? error.message : String(error) });
+    }
+  });
+
+  // Videobook backend settings
+  app.get("/api/videobook/backend", async (_req, res, next) => {
+    try {
+      const stored = await readStoredSettings();
+      res.json({ backend: stored.videobook?.backend || "comfyui" });
+    } catch (error) { next(error); }
+  });
+
+  app.put("/api/videobook/backend", async (req, res, next) => {
+    try {
+      const stored = await readStoredSettings();
+      const backend: "comfyui" | "agnes" = req.body?.backend === "agnes" ? "agnes" : "comfyui";
+      const videobook: { backend: "comfyui" | "agnes" } = { backend };
+      const merged: StoredSettings = { ...stored, videobook };
+      await mkdir(dataDir, { recursive: true });
+      await writeJsonFile(settingsFilePath, merged);
+      res.json(videobook);
     } catch (error) { next(error); }
   });
 }
