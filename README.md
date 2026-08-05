@@ -117,6 +117,7 @@ server/
 
 ## 致谢
 
+- [MiMo TTS Studio](https://github.com/Chentx1243/mimo-tts-studio) - 本项目基于此开源项目扩展
 - [MiMo AI](https://mimo.ai/) - TTS 和 LLM 模型
 - [ComfyUI](https://github.com/comfyanonymous/ComfyUI) - AI 图片/视频生成
 - [Agnes AI](https://agnes-ai.com/) - 在线 AI 生成服务
