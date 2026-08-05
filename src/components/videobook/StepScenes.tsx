@@ -1,4 +1,4 @@
-import { useState, type CSSProperties } from "react";
+import { useState, useRef, useEffect, type CSSProperties } from "react";
 import { Plus, Trash2, GripVertical, Sparkles, AudioLines, MessageSquare } from "lucide-react";
 import type { StoredVideobookWorkspace, VideobookScene, VideobookAudioSource, VideobookUtterance, VideobookUtteranceKind } from "../../types/novel";
 
@@ -12,6 +12,10 @@ export default function StepScenes({ workspace, onUpdate }: StepScenesProps) {
   const [editTitle, setEditTitle] = useState("");
   const [editPrompt, setEditPrompt] = useState("");
   const [aiLoading, setAiLoading] = useState<string | null>(null);
+
+  // Use ref to always have latest workspace in async functions (avoids stale closure)
+  const wsRef = useRef(workspace);
+  useEffect(() => { wsRef.current = workspace; }, [workspace]);
 
   function addScene() {
     const src = (workspace.defaultAudioSource || "tts") as VideobookAudioSource;
@@ -83,7 +87,7 @@ export default function StepScenes({ workspace, onUpdate }: StepScenesProps) {
   }
 
   async function aiOptimize(sceneId: string, type: "describe" | "t2i" | "i2v") {
-    const scene = workspace.scenes.find((s) => s.id === sceneId);
+    const scene = wsRef.current.scenes.find((s) => s.id === sceneId);
     if (!scene) return;
     setAiLoading(`${sceneId}:${type}`);
 
@@ -94,14 +98,14 @@ export default function StepScenes({ workspace, onUpdate }: StepScenesProps) {
     };
 
     try {
-      const res = await fetch(`/api/videobook/${workspace.id}/scenes/${sceneId}/${endpointMap[type]}`, {
+      const res = await fetch(`/api/videobook/${wsRef.current.id}/scenes/${sceneId}/${endpointMap[type]}`, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({}),
       });
       if (!res.ok) throw new Error("AI 优化失败");
       const updated: VideobookScene = await res.json();
       onUpdate({
-        scenes: workspace.scenes.map((s) => s.id === sceneId ? updated : s),
+        scenes: wsRef.current.scenes.map((s) => s.id === sceneId ? updated : s),
       });
     } catch (e) {
       alert(e instanceof Error ? e.message : "AI 优化失败");
@@ -158,7 +162,7 @@ export default function StepScenes({ workspace, onUpdate }: StepScenesProps) {
     if (aiLoading) return;
     setAiLoading(`${sceneId}:script`);
     try {
-      const res = await fetch(`/api/videobook/${workspace.id}/scenes/${sceneId}/ai-script`, {
+      const res = await fetch(`/api/videobook/${wsRef.current.id}/scenes/${sceneId}/ai-script`, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({}),
       });
@@ -166,7 +170,7 @@ export default function StepScenes({ workspace, onUpdate }: StepScenesProps) {
       const data = await res.json();
       const utterances: VideobookUtterance[] = Array.isArray(data) ? data : (data.utterances || []);
       onUpdate({
-        scenes: workspace.scenes.map((s) => s.id === sceneId ? { ...s, utterances } : s),
+        scenes: wsRef.current.scenes.map((s) => s.id === sceneId ? { ...s, utterances, audioStatus: "pending", audioUrl: null, audioDuration: undefined } : s),
       });
     } catch (e) {
       alert(e instanceof Error ? e.message : "AI 台词生成失败");
@@ -366,6 +370,28 @@ export default function StepScenes({ workspace, onUpdate }: StepScenesProps) {
                     </button>
                   ))}
                 </div>
+
+                {/* 显示已生成的提示词 */}
+                {(scene.imagePrompt || scene.videoPrompt) && (
+                  <div style={{ marginTop: 8, paddingTop: 8, borderTop: "1px solid rgba(197,164,93,0.12)" }}>
+                    {scene.imagePrompt && (
+                      <div style={{ marginBottom: 6 }}>
+                        <span style={{ color: "#c5a45d", fontSize: 10, fontWeight: 500 }}>生图提示词</span>
+                        <div style={{ color: "#a09880", fontSize: 10, lineHeight: 1.4, marginTop: 2, whiteSpace: "pre-wrap", wordBreak: "break-all" }}>
+                          {scene.imagePrompt}
+                        </div>
+                      </div>
+                    )}
+                    {scene.videoPrompt && (
+                      <div>
+                        <span style={{ color: "#c5a45d", fontSize: 10, fontWeight: 500 }}>运动提示词</span>
+                        <div style={{ color: "#a09880", fontSize: 10, lineHeight: 1.4, marginTop: 2, whiteSpace: "pre-wrap", wordBreak: "break-all" }}>
+                          {scene.videoPrompt}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </div>

@@ -92,11 +92,13 @@ export class AgnesVideoBackend implements IVideoBackend {
       const statusData = (await statusResponse.json()) as {
         status: string;
         progress: number;
+        url?: string;
         metadata?: { url?: string };
+        error?: string;
       };
 
       if (statusData.status === "completed") {
-        const videoUrl = statusData.metadata?.url;
+        const videoUrl = statusData.url || statusData.metadata?.url;
         if (!videoUrl) {
           throw new Error("Video URL not found in completed task");
         }
@@ -118,7 +120,7 @@ export class AgnesVideoBackend implements IVideoBackend {
       }
 
       if (statusData.status === "failed") {
-        throw new Error("Video generation failed");
+        throw new Error(`Agnes Video API task failed: ${statusData.error || "unknown error"}`);
       }
     }
 

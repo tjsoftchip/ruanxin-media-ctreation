@@ -25,9 +25,27 @@ export class ComfyUIClient {
 
   async uploadImage(imagePath: string, imageName?: string): Promise<string> {
     const form = new FormData();
-    const buffer = readFileSync(imagePath);
-    const blob = new Blob([buffer]);
-    form.append("image", blob, imageName || path.basename(imagePath));
+    let buffer: Buffer;
+    let name: string;
+    if (imagePath.startsWith("data:")) {
+      const match = imagePath.match(/^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,(.+)$/);
+      if (!match) throw new Error("Unsupported data URI format");
+      buffer = Buffer.from(match[2], "base64");
+      name = imageName || `image_${Date.now()}.${match[1].split("/")[1]}`;
+    } else if (imagePath.startsWith("http://") || imagePath.startsWith("https://")) {
+      const res = await fetch(imagePath);
+      if (!res.ok) throw new Error(`Failed to download reference image: ${res.status}`);
+      buffer = Buffer.from(await res.arrayBuffer());
+      name = imageName || `image_${Date.now()}.png`;
+    } else if (path.isAbsolute(imagePath) || imagePath.startsWith("./") || imagePath.startsWith("../")) {
+      buffer = readFileSync(imagePath);
+      name = imageName || path.basename(imagePath);
+    } else {
+      // Reject strings that look like text prompts (not a valid image source)
+      throw new Error(`Invalid image reference (not a file path, URL, or data URI): ${imagePath.slice(0, 80)}`);
+    }
+    const blob = new Blob([buffer as unknown as Uint8Array<ArrayBuffer>]);
+    form.append("image", blob, name);
     const res = await fetch(`${this.baseUrl}/upload/image`, { method: "POST", body: form });
     if (!res.ok) throw new Error(`ComfyUI upload failed: ${res.status}`);
     const data = await res.json();

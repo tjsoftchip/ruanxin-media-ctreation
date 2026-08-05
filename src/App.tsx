@@ -383,6 +383,9 @@ function StudioApp() {
         name: activeWorkspace.name,
         scenes: activeWorkspace.scenes,
         characters: activeWorkspace.characters,
+        episodes: activeWorkspace.episodes,
+        defaultAudioSource: activeWorkspace.defaultAudioSource,
+        audioSource: activeWorkspace.audioSource,
         status: activeWorkspace.status
       });
     }
@@ -1398,11 +1401,15 @@ function StudioApp() {
           name: activeWorkspace.name,
           novelProject: activeWorkspace.novelProject
         };
-      } else if (activeWorkspace.type === "videobook") {
+       } else if (activeWorkspace.type === "videobook") {
         body = {
           name: activeWorkspace.name,
           scenes: activeWorkspace.scenes,
           characters: activeWorkspace.characters,
+          episodes: activeWorkspace.episodes,
+          defaultAudioSource: activeWorkspace.defaultAudioSource,
+          audioSource: activeWorkspace.audioSource,
+          comfyuiUrl: activeWorkspace.comfyuiUrl,
           status: activeWorkspace.status,
           workflowId: activeWorkspace.workflowId,
           enableSfx: activeWorkspace.enableSfx,

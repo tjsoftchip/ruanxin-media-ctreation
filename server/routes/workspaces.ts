@@ -588,6 +588,12 @@ export function registerWorkspacesRoutes(app: Express): void {
 
         if (current.type === "videobook") {
           const c = current as unknown as StoredVideobookWorkspace;
+          const hasBaseUpdatedAt = typeof req.body?.baseUpdatedAt === "string";
+          const isStaleSave = hasBaseUpdatedAt && req.body.baseUpdatedAt !== c.updatedAt;
+          if (isStaleSave) {
+            // Stale save: client state is outdated, don't overwrite server-side changes
+            return { ...c, updatedAt: now };
+          }
           return {
             ...c,
             name: normalizeWorkspaceName(req.body?.name ?? c.name),

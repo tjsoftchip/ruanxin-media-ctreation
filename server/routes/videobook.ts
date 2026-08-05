@@ -39,19 +39,42 @@ function nowISO(): string {
   return new Date().toISOString();
 }
 
+function isImageReferenceUsable(imageUrl: string | undefined): boolean {
+  if (!imageUrl) return false;
+  // Only accept actual image sources: data URIs, HTTP URLs, or absolute file paths
+  if (imageUrl.startsWith("data:")) return true;
+  if (imageUrl.startsWith("http://") || imageUrl.startsWith("https://")) return true;
+  if (imageUrl.startsWith("/")) return true;
+  // Reject text prompts, "prompt:..." strings, and relative paths
+  return false;
+}
 function collectReferenceImages(scene: VideobookScene, ws: StoredVideobookWorkspace): { imagePath: string; label: string }[] {
   const refs: { imagePath: string; label: string }[] = [];
+  const seenChars = new Set<string>();
+
+  // From characterEntries (may include costume info)
   for (const entry of scene.characterEntries || []) {
     const char = ws.characters.find((c) => c.id === entry.characterId);
     if (!char) continue;
-    if (char.imageUrl && char.imageUrl.startsWith("/")) {
+    seenChars.add(char.id);
+    if (char.imageUrl && isImageReferenceUsable(char.imageUrl)) {
       refs.push({ imagePath: char.imageUrl, label: `${char.name}` });
     }
     if (entry.costumeId) {
       const costume = char.costumes?.find((c) => c.id === entry.costumeId);
-      if (costume?.referenceImage && costume.referenceImage.startsWith("/")) {
+      if (costume?.referenceImage && isImageReferenceUsable(costume.referenceImage)) {
         refs.push({ imagePath: costume.referenceImage, label: `${char.name} (${costume.name})` });
       }
+    }
+  }
+
+  // Fallback: from characterIds (auto-created scenes may only set characterIds)
+  for (const cid of scene.characterIds || []) {
+    if (seenChars.has(cid)) continue;
+    const char = ws.characters.find((c) => c.id === cid);
+    if (!char) continue;
+    if (char.imageUrl && isImageReferenceUsable(char.imageUrl)) {
+      refs.push({ imagePath: char.imageUrl, label: `${char.name}` });
     }
   }
   const seen = new Set<string>();
@@ -208,11 +231,21 @@ export function registerVideobookRoutes(app: Express): void {
         id: c.id,
         name: c.name,
         imageUrl: undefined,
+        // referenceImage 存的是 "prompt:xxx" 格式，映射到 imagePrompt（去掉前缀）
+        imagePrompt: c.referenceImage?.startsWith("prompt:") ? c.referenceImage.slice(7) : undefined,
         description: c.appearance || c.personality,
         visualHint: c.distinctiveFeatures || undefined,
         voiceSource: c.voiceConfig?.mode === "clone" ? "clone" : c.voiceConfig?.mode === "design" ? "design" : undefined,
         voiceDescription: c.voiceConfig?.voiceDescription || undefined,
         referenceAudioUrl: c.voiceConfig?.referenceAudio || undefined,
+        costumes: (c.costumes ?? []).map((co) => ({
+          id: co.id,
+          name: co.name,
+          description: co.description,
+          // referenceImage 存的是 "prompt:xxx" 格式，去掉前缀存为纯提示词
+          referenceImage: co.referenceImage?.startsWith("prompt:") ? co.referenceImage.slice(7) : co.referenceImage || undefined,
+          imageStatus: co.imageStatus,
+        })),
       }));
       ws.characters = chars;
 
@@ -229,6 +262,11 @@ export function registerVideobookRoutes(app: Express): void {
         for (const p of paragraphs) {
           const sceneId = createSceneId();
           episodeSceneIds.push(sceneId);
+
+          // 只分配场景文本中实际提到的角色
+          const mentionedChars = chars.filter((c) => p.includes(c.name));
+          const charEntries = mentionedChars.map((c) => ({ characterId: c.id }));
+
           scenes.push({
             id: sceneId,
             order: sceneIndex++,
@@ -236,8 +274,8 @@ export function registerVideobookRoutes(app: Express): void {
             title: `${ch.title} - 场景 ${scenes.length + 1}`,
             scenePrompt: p.trim(),
             novelText: p.trim(),
-            characterIds: chars.map((c) => c.id),
-            characterEntries: chars.map((c) => ({ characterId: c.id })),
+            characterIds: charEntries.map((e) => e.characterId),
+            characterEntries: charEntries,
             imageStatus: "pending",
             imageUrl: null,
             imageSource: null,
@@ -397,6 +435,7 @@ export function registerVideobookRoutes(app: Express): void {
       if (idx < 0) { res.status(404).json({ error: "场景不存在。" }); return; }
 
       ws.scenes[idx].imageStatus = "generating";
+      ws.scenes[idx].imageError = undefined;
       await writeSingleWorkspaceAndUpdateIndex(ws);
 
       try {
@@ -415,6 +454,7 @@ export function registerVideobookRoutes(app: Express): void {
         ws.scenes[idx].imageUrl = result.imagePath;
         ws.scenes[idx].imageStatus = "ready";
         ws.scenes[idx].imageSource = "comfyui-t2i";
+        ws.scenes[idx].imageError = undefined;
         ws.scenes[idx].imagePrompt = prompt;
       } catch (err: unknown) {
         ws.scenes[idx].imageStatus = "error";
@@ -452,7 +492,10 @@ export function registerVideobookRoutes(app: Express): void {
 
       for (const sceneId of sceneIds) {
         const idx = ws.scenes.findIndex((s) => s.id === sceneId);
-        if (idx >= 0) ws.scenes[idx].imageStatus = "generating";
+        if (idx >= 0) {
+          ws.scenes[idx].imageStatus = "generating";
+          ws.scenes[idx].imageError = undefined;
+        }
       }
       await writeSingleWorkspaceAndUpdateIndex(ws);
 
@@ -468,10 +511,10 @@ export function registerVideobookRoutes(app: Express): void {
           const prompt = scene.imagePrompt || scene.scenePrompt;
           const refs = collectReferenceImages(scene, ws);
 
-          // Inject previous scene's last frame as continuity reference
-          if (previousSceneLastFrame) {
-            refs.push({ imagePath: previousSceneLastFrame, label: "previous_scene_last_frame" });
-          }
+           // Inject previous scene's last frame as continuity reference
+           if (previousSceneLastFrame && isImageReferenceUsable(previousSceneLastFrame)) {
+             refs.push({ imagePath: previousSceneLastFrame, label: "previous_scene_last_frame" });
+           }
 
           const result = await backend.generateImage({
             prompt,
@@ -483,6 +526,7 @@ export function registerVideobookRoutes(app: Express): void {
           scene.imageUrl = result.imagePath;
           scene.imageStatus = "ready";
           scene.imageSource = "comfyui-t2i";
+          scene.imageError = undefined;
 
           if (generateLastFrame) {
             // Generate tail frame with a "last frame" modifier in the prompt
@@ -496,8 +540,9 @@ export function registerVideobookRoutes(app: Express): void {
             scene.lastFrameUrl = tailResult.imagePath;
             previousSceneLastFrame = tailResult.imagePath;
           }
-        } catch {
+        } catch (err: unknown) {
           scene.imageStatus = "error";
+          scene.imageError = err instanceof Error ? err.message : String(err);
         }
       }
 
@@ -558,6 +603,7 @@ export function registerVideobookRoutes(app: Express): void {
         ws.scenes[idx].videoStatus = "ready";
       } catch (err: unknown) {
         ws.scenes[idx].videoStatus = "error";
+        ws.scenes[idx].videoError = err instanceof Error ? err.message : String(err);
       }
 
       ws.updatedAt = nowISO();
@@ -600,8 +646,9 @@ export function registerVideobookRoutes(app: Express): void {
           });
           ws.scenes[idx].videoUrl = result.videoPath;
           ws.scenes[idx].videoStatus = "ready";
-        } catch {
+        } catch (err: unknown) {
           ws.scenes[idx].videoStatus = "error";
+          ws.scenes[idx].videoError = err instanceof Error ? err.message : String(err);
         }
       }
 
@@ -849,12 +896,14 @@ export function registerVideobookRoutes(app: Express): void {
       const outputDir = path.join(workspacesDir, "..", "videobook", ws.id, "comic-pages");
       const scenesWithImages = ws.scenes.filter((s) => s.imageUrl);
 
+      const LAYOUT_SIZES: Record<string, number> = { single: 1, "split-2": 2, "grid-4": 4, "grid-6": 6 };
       const pagePaths: string[] = [];
-      const scenesPerPage = 4;
-      for (let i = 0; i < scenesWithImages.length; i += scenesPerPage) {
+      let i = 0;
+      let pageNum = 1;
+      while (i < scenesWithImages.length) {
+        const layout = scenesWithImages[i].panelLayout?.pageLayout || "grid-4";
+        const scenesPerPage = LAYOUT_SIZES[layout] || 4;
         const batch = scenesWithImages.slice(i, i + scenesPerPage);
-        const layout = batch.length <= 1 ? "single" : batch.length <= 2 ? "split-2" : batch.length <= 4 ? "grid-4" : "grid-6";
-        const pageNum = Math.floor(i / scenesPerPage) + 1;
         const panels = batch.map((s) => ({
           sceneId: s.id,
           imagePath: s.imageUrl!,
@@ -863,6 +912,8 @@ export function registerVideobookRoutes(app: Express): void {
         }));
         const pagePath = await composePage(panels, layout as never, outputDir, pageNum);
         pagePaths.push(pagePath);
+        i += scenesPerPage;
+        pageNum++;
       }
 
       res.json({ pageCount: pagePaths.length, pages: pagePaths });
@@ -1065,12 +1116,14 @@ export function registerVideobookRoutes(app: Express): void {
 
       if (format === "comic") {
         const scenesWithImages = scenes.filter((s) => s.imageUrl);
+        const LAYOUT_SIZES: Record<string, number> = { single: 1, "split-2": 2, "grid-4": 4, "grid-6": 6 };
         const pagePaths: string[] = [];
-        const scenesPerPage = 4;
-        for (let i = 0; i < scenesWithImages.length; i += scenesPerPage) {
+        let i = 0;
+        let pageNum = 1;
+        while (i < scenesWithImages.length) {
+          const layout = scenesWithImages[i].panelLayout?.pageLayout || "grid-4";
+          const scenesPerPage = LAYOUT_SIZES[layout] || 4;
           const batch = scenesWithImages.slice(i, i + scenesPerPage);
-          const layout = batch.length <= 1 ? "single" : batch.length <= 2 ? "split-2" : batch.length <= 4 ? "grid-4" : "grid-6";
-          const pageNum = Math.floor(i / scenesPerPage) + 1;
           const panels = batch.map((s) => ({
             sceneId: s.id,
             imagePath: s.imageUrl!,
@@ -1079,6 +1132,8 @@ export function registerVideobookRoutes(app: Express): void {
           }));
           const pagePath = await composePage(panels, layout as never, path.join(workspacesDir, "..", "videobook", ws.id, "comic-pages"), pageNum);
           pagePaths.push(pagePath);
+          i += scenesPerPage;
+          pageNum++;
         }
         const outputName = episodeId ? `episode_${episodeId}` : ws.name;
         const pdfPath = path.join(outputDir, `${outputName}.pdf`);
@@ -1303,7 +1358,18 @@ ${characterList}`;
       const charDescriptions = scene.characterIds
         .map((cid) => {
           const c = ws.characters.find((ch) => ch.id === cid);
-          return c ? `${c.name}: ${c.description || c.visualHint || ""}` : null;
+          if (!c) return null;
+          // 合并 description 和 visualHint
+          const descParts = [c.description, c.visualHint].filter(Boolean);
+          // 如果有对应服饰，优先使用服饰的提示词
+          const sceneEntry = scene.characterEntries?.find((e) => e.characterId === cid);
+          const costume = sceneEntry?.costumeId
+            ? (c.costumes ?? []).find((co) => co.id === sceneEntry.costumeId)
+            : undefined;
+          if (costume?.referenceImage) {
+            descParts.push(`服装: ${costume.referenceImage}`);
+          }
+          return descParts.length > 0 ? `${c.name}: ${descParts.join("; ")}` : null;
         })
         .filter(Boolean)
         .join("\n");
@@ -1382,22 +1448,25 @@ ${characterList}`;
 角色信息：
 ${characterList}
 
-小说原文：
+小说原文（重要！请充分参考）：
 ${scene.novelText || "无"}
 
-要求：
-1. 漫剧以画面叙事为主，对白应简洁自然，避免大段独白
-2. 台词要符合角色性格和情境
-3. 旁白只在画面无法表达时使用，且应简短
-4. 音效描述要具体（如"脚步声由远及近"），音效不是必须的
-5. 对话条数控制在 1-5 条，旁白最多 1 条
-6. characterId 填角色名称，必须来自"出场角色"或"角色信息"列表
-7. 可参考小说原文中的对白，但应根据画面重新编写简洁的台词
+编写要求：
+1.【核心原则】充分参考小说原文中的对白内容和情感标注，保留原文对话的核心意思和情感，可以适当润色但不要偏离原意
+2.【台词长度】不追求简洁，根据剧情需要自然表达，可长可短，关键是还原小说中角色的对话风格和情感
+3.【旁白原则】漫剧以画面叙事为主，大部分场景描写和氛围渲染通过视频画面表达，不需要旁白。只有以下情况才使用旁白：
+   - 背景信息介绍（如时间、地点、历史背景等）
+   - 人物内心活动和心理描写
+   - 画面无法直接表达的抽象概念
+4.【情感保留】如果原文有[角色名|情感]标注，请在台词的emotion字段中保留该情感
+5.【音效】音效描述要具体（如"脚步声由远及近"），但音效不是必须的，只有场景中确实有重要声音时才添加
+6.【角色匹配】characterId 填角色名称，必须来自"出场角色"或"角色信息"列表
+7.【台词格式】对话用 kind:"dialogue"，旁白用 kind:"voiceover"，音效用 kind:"sfx"
 
 只输出严格JSON，不要Markdown，不要解释。
 JSON结构：{"utterances":[{"kind":"dialogue|voiceover|sfx","characterId":"角色名或空","text":"台词文本","emotion":"情绪","description":"音效描述（仅sfx需要）"}]}`;
 
-      const response = await callLLM("你是一个专业的漫剧编剧，擅长编写简洁的对白和旁白。", prompt);
+      const response = await callLLM("你是一个专业的漫剧编剧，擅长将小说对话改编为漫剧台词，保留原文情感和风格。", prompt);
       let parsed: { utterances?: Array<Record<string, unknown>> };
       try {
         parsed = JSON.parse(response.replace(/```json|```/g, "").trim());
@@ -1603,14 +1672,17 @@ JSON结构：{"utterances":[{"kind":"dialogue|voiceover|sfx","characterId":"角�
 
         const outputDir = path.join(workspacesDir, "..", "videobook", ws.id, "images");
         try {
-          const llmPrompt = `为角色"${char.name}"生成T2I提示词。角色描述：${char.description || char.visualHint || "无"}\n\n只输出英文提示词，不要解释。`;
-          const generatedPrompt = await callLLM("你是一个AI绘画提示词工程师。", llmPrompt);
-          if (generatedPrompt.trim()) {
-            char.imagePrompt = generatedPrompt.trim();
+          // 如果已有 imagePrompt（从小说导入），直接使用；否则生成
+          if (!char.imagePrompt) {
+            const llmPrompt = `为角色"${char.name}"生成T2I提示词。角色描述：${char.description || char.visualHint || "无"}\n\n只输出英文提示词，不要解释。`;
+            const generatedPrompt = await callLLM("你是一个AI绘画提示词工程师。", llmPrompt);
+            if (generatedPrompt.trim()) {
+              char.imagePrompt = generatedPrompt.trim();
+            }
           }
 
-          // Try to generate actual image via ComfyUI if available
-          if (ws.comfyuiUrl && char.imagePrompt) {
+          // Try to generate actual image via configured backend
+          if (char.imagePrompt) {
             try {
               const { image: backend } = await backendForWs(ws);
               const result = await backend.generateImage({
@@ -1620,13 +1692,13 @@ JSON结构：{"utterances":[{"kind":"dialogue|voiceover|sfx","characterId":"角�
                 referenceImages: undefined,
               });
               char.imageUrl = result.imagePath;
-              char.imagePrompt = undefined; // Clean up: prompt already used for generation
+              char.imagePrompt = result.provider === "comfyui" ? undefined : char.imagePrompt;
             } catch {
-              // ComfyUI not available, just keep the prompt in imagePrompt
+              // Backend not available, keep the prompt in imagePrompt
             }
           }
 
-          results.push({ characterId: char.id, name: char.name, status: "ready", imageUrl: char.imageUrl });
+          results.push({ characterId: char.id, name: char.name, status: char.imageUrl ? "ready" : "prompt_only", imageUrl: char.imageUrl });
         } catch {
           results.push({ characterId: char.id, name: char.name, status: "error" });
         }
@@ -1634,18 +1706,23 @@ JSON结构：{"utterances":[{"kind":"dialogue|voiceover|sfx","characterId":"角�
         for (const costume of char.costumes ?? []) {
           if (costume.referenceImage) continue;
           try {
-            const costumeLlmPrompt = `为角色"${char.name}"的服装"${costume.name}"生成T2I提示词。\n服装描述：${costume.description}\n角色描述：${char.description || "无"}\n\n只输出英文提示词，不要解释。`;
-            const generatedPrompt = await callLLM("你是一个AI绘画提示词工程师。", costumeLlmPrompt);
-            if (generatedPrompt.trim()) {
-              costume.referenceImage = generatedPrompt.trim();
-              costume.imageStatus = "prompt_ready";
+            // 如果已有 referenceImage（从小说导入），直接使用；否则生成
+            let generatedPrompt = costume.referenceImage;
+            if (!generatedPrompt) {
+              const costumeLlmPrompt = `为角色"${char.name}"的服装"${costume.name}"生成T2I提示词。\n服装描述：${costume.description}\n角色描述：${char.description || "无"}\n\n只输出英文提示词，不要解释。`;
+              const prompt = await callLLM("你是一个AI绘画提示词工程师。", costumeLlmPrompt);
+              if (prompt.trim()) {
+                generatedPrompt = prompt.trim();
+                costume.referenceImage = generatedPrompt;
+                costume.imageStatus = "prompt_ready";
+              }
             }
-            // Try to generate actual costume image via ComfyUI
-            if (ws.comfyuiUrl && generatedPrompt.trim()) {
+            // Try to generate actual costume image via configured backend
+            if (generatedPrompt) {
               try {
                 const { image: backend } = await backendForWs(ws);
                 const result = await backend.generateImage({
-                  prompt: generatedPrompt.trim(),
+                  prompt: generatedPrompt,
                   outputDir,
                   outputName: `${char.id}_${costume.id}_costume`,
                   referenceImages: char.imageUrl ? [{ imagePath: char.imageUrl, label: char.name }] : undefined,
@@ -1656,7 +1733,7 @@ JSON结构：{"utterances":[{"kind":"dialogue|voiceover|sfx","characterId":"角�
                 // keep prompt as reference
               }
             }
-            results.push({ characterId: char.id, name: `${char.name}(${costume.name})`, costumeId: costume.id, status: "ready" });
+            results.push({ characterId: char.id, name: `${char.name}(${costume.name})`, costumeId: costume.id, status: costume.referenceImage && !costume.referenceImage.startsWith("prompt") ? "ready" : "prompt_only" });
           } catch {
             results.push({ characterId: char.id, name: `${char.name}(${costume.name})`, costumeId: costume.id, status: "error" });
           }
@@ -1665,7 +1742,55 @@ JSON结构：{"utterances":[{"kind":"dialogue|voiceover|sfx","characterId":"角�
 
       ws.updatedAt = nowISO();
       await writeSingleWorkspaceAndUpdateIndex(ws);
-      res.json({ results, total: results.length, success: results.filter((r) => r.status === "ready").length });
+      res.json({ results, total: results.length, success: results.filter((r) => r.status === "ready").length, characters: ws.characters });
+    } catch (error) { next(error); }
+  });
+
+  // ====== Single character image generation / regenerator ======
+
+  app.post("/api/videobook/:id/characters/:charId/image", async (req, res, next) => {
+    try {
+      const ws = await readVideobookOr404(req.params.id);
+      const char = ws.characters.find((c) => c.id === req.params.charId);
+      if (!char) { res.status(404).json({ error: "角色不存在。" }); return; }
+
+      const outputDir = path.join(workspacesDir, "..", "videobook", ws.id, "images");
+      const regenerate = req.body?.regenerate === true;
+
+      if (regenerate) {
+        char.imageUrl = undefined;
+        char.imagePrompt = undefined;
+      }
+
+      try {
+        if (!char.imagePrompt) {
+          const llmPrompt = `为角色"${char.name}"生成T2I提示词。角色描述：${char.description || char.visualHint || "无"}\n\n只输出英文提示词，不要解释。`;
+          const generatedPrompt = await callLLM("你是一个AI绘画提示词工程师。", llmPrompt);
+          if (generatedPrompt.trim()) {
+            char.imagePrompt = generatedPrompt.trim();
+          }
+        }
+
+        if (char.imagePrompt) {
+          const { image: backend } = await backendForWs(ws);
+          const result = await backend.generateImage({
+            prompt: char.imagePrompt,
+            outputDir,
+            outputName: `${char.id}_portrait`,
+            referenceImages: undefined,
+          });
+          char.imageUrl = result.imagePath;
+          char.imagePrompt = result.provider === "comfyui" ? undefined : char.imagePrompt;
+        }
+
+        ws.updatedAt = nowISO();
+        await writeSingleWorkspaceAndUpdateIndex(ws);
+        res.json(char);
+      } catch (err: unknown) {
+        ws.updatedAt = nowISO();
+        await writeSingleWorkspaceAndUpdateIndex(ws);
+        res.status(200).json({ ...char, imageStatus: "error", imageError: err instanceof Error ? err.message : String(err) });
+      }
     } catch (error) { next(error); }
   });
 
@@ -1692,7 +1817,9 @@ JSON结构：{"utterances":[{"kind":"dialogue|voiceover|sfx","characterId":"角�
           const charContext = scene.characterIds
             .map((cid) => {
               const c = ws.characters.find((ch) => ch.id === cid);
-              return c ? `${c.name}: ${c.description || ""}` : null;
+              if (!c) return null;
+              const descParts = [c.description, c.visualHint].filter(Boolean);
+              return descParts.length > 0 ? `${c.name}: ${descParts.join("; ")}` : null;
             })
             .filter(Boolean)
             .join("\n");

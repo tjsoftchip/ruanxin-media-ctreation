@@ -721,6 +721,8 @@ export interface VideobookCharacter {
   voiceSampleUrl?: string;
   voiceStatus?: "pending" | "generating" | "ready" | "error";
   costumes?: VideobookCostume[];
+  imageStatus?: "pending" | "generating" | "ready" | "error" | "prompt_only";
+  imageError?: string;
   isStale?: boolean;
 }
 

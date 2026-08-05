@@ -6,7 +6,7 @@ import type {
   StoredBoardWorkspace, StoredAudiobookWorkspace, StoredNovelWorkspace,
   NovelCharacter, NovelSegment, NovelChapter, NarratorStyle,
   StoredWorkspace, WorkspaceStore, WorkspaceIndexItem, WorkspaceIndex, LlmSettings,
-  NovelProject, VideobookScene, VideobookCharacter, VideobookShot, VideobookEpisode, VideobookCostume, VideobookAudioSource, VideobookStatus, StoredVideobookWorkspace,
+  NovelProject, VideobookScene, VideobookCharacter, VideobookShot, VideobookEpisode, VideobookCostume, VideobookAudioSource, VideobookStatus, VideobookUtterance, StoredVideobookWorkspace,
 } from "../types.js";
 import { writeJsonFile, delay, createId, normalizeWorkspaceName } from "./fs.js";
 
@@ -276,6 +276,7 @@ function normalizeVideobookScene(s: Partial<VideobookScene>): VideobookScene {
   return {
     id: s.id || `scene-${Date.now().toString(36)}`,
     order: typeof s.order === "number" ? s.order : 0,
+    episodeId: s.episodeId || undefined,
     title: s.title || "",
     scenePrompt: s.scenePrompt || "",
     novelText: s.novelText || undefined,
@@ -287,11 +288,13 @@ function normalizeVideobookScene(s: Partial<VideobookScene>): VideobookScene {
     imageStatus: (s.imageStatus as VideobookScene["imageStatus"]) || "pending",
     imageUrl: s.imageUrl || null,
     imageSource: s.imageSource || null,
+    imageError: s.imageError || undefined,
     firstFrameUrl: s.firstFrameUrl || undefined,
     lastFrameUrl: s.lastFrameUrl || undefined,
     videoStatus: (s.videoStatus as VideobookScene["videoStatus"]) || "pending",
     videoUrl: s.videoUrl || null,
     videoDuration: typeof s.videoDuration === "number" ? s.videoDuration : undefined,
+    videoError: s.videoError || undefined,
     audioSource: s.audioSource || undefined,
     audioStatus: (s.audioStatus as VideobookScene["audioStatus"]) || "pending",
     audioUrl: s.audioUrl || null,
@@ -299,7 +302,8 @@ function normalizeVideobookScene(s: Partial<VideobookScene>): VideobookScene {
     panelLayout: s.panelLayout || undefined,
     transition: s.transition || undefined,
     shots: Array.isArray(s.shots) ? s.shots as VideobookShot[] : undefined,
-    isStale: s.isStale || undefined,
+    utterances: Array.isArray(s.utterances) ? s.utterances as VideobookUtterance[] : undefined,
+  isStale: s.isStale || undefined,
   };
 }
 
@@ -318,6 +322,8 @@ function normalizeVideobookCharacter(c: Partial<VideobookCharacter>): VideobookC
     voiceSampleUrl: c.voiceSampleUrl || undefined,
     voiceStatus: c.voiceStatus || undefined,
     costumes: Array.isArray(c.costumes) ? c.costumes as VideobookCostume[] : undefined,
+    imageStatus: c.imageStatus || undefined,
+    imageError: c.imageError || undefined,
     isStale: c.isStale || undefined,
   };
 }

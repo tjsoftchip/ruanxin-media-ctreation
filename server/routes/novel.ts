@@ -568,7 +568,8 @@ export function registerNovelRoutes(app: Express): void {
       const chars: VideobookCharacter[] = np.characters.map((c: NovelCharacter) => ({
         id: c.id,
         name: c.name,
-        imageUrl: c.referenceImage || undefined,
+        // referenceImage 存的是 "prompt:xxx" 格式，映射到 imagePrompt（去掉前缀）
+        imagePrompt: c.referenceImage?.startsWith("prompt:") ? c.referenceImage.slice(7) : undefined,
         description: c.appearance || c.personality,
         visualHint: c.distinctiveFeatures || undefined,
         voiceSource: c.voiceConfig?.mode === "clone" ? "clone" : c.voiceConfig?.mode === "design" ? "design" : undefined,
@@ -578,7 +579,8 @@ export function registerNovelRoutes(app: Express): void {
           id: co.id,
           name: co.name,
           description: co.description,
-          referenceImage: co.referenceImage || undefined,
+          // referenceImage 存的是 "prompt:xxx" 格式，去掉前缀存为纯提示词
+          referenceImage: co.referenceImage?.startsWith("prompt:") ? co.referenceImage.slice(7) : co.referenceImage || undefined,
           imageStatus: co.imageStatus,
         })),
         isStale: false,
@@ -637,6 +639,11 @@ export function registerNovelRoutes(app: Express): void {
           for (const p of paragraphs) {
             const sceneId = `scene-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
             episodeSceneIds.push(sceneId);
+
+            // 只分配场景文本中实际提到的角色
+            const mentionedChars = chars.filter((c) => p.includes(c.name));
+            const charEntries = mentionedChars.map((c) => ({ characterId: c.id }));
+
             scenes.push({
               id: sceneId,
               order: sceneIndex++,
@@ -644,8 +651,8 @@ export function registerNovelRoutes(app: Express): void {
               title: `${ch.title} - 场景 ${episodeSceneIds.length}`,
               scenePrompt: p.trim(),
               novelText: p.trim(),
-              characterIds: chars.map((c) => c.id),
-              characterEntries: chars.map((c) => ({ characterId: c.id })),
+              characterIds: charEntries.map((e) => e.characterId),
+              characterEntries: charEntries,
               imageStatus: "pending",
               imageUrl: null,
               imageSource: null,
