@@ -46,3 +46,6 @@ data/
 docs/
 .worktrees/
 .playwright-mcp/
+
+# Backup files
+*.zip

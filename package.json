@@ -1,7 +1,9 @@
 {
-  "name": "mimo-voiceclone-debugger",
+  "name": "ruanxin-media-creation",
   "version": "0.2.0",
   "private": true,
+  "license": "CC-BY-NC-SA-4.0",
+  "author": "软芯媒体创作",
   "main": "electron/main.cjs",
   "type": "module",
   "scripts": {
