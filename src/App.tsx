@@ -352,6 +352,8 @@ function StudioApp() {
   const [agnesSettings, setAgnesSettings] = useState({
     apiKey: "",
     baseUrl: "https://apihub.agnes-ai.com/v1",
+    imageModel: "agnes-image-2.1-flash",
+    videoModel: "agnes-video-v2.0",
   });
   const [videobookBackend, setVideobookBackend] = useState<"comfyui" | "agnes">("comfyui");
   const [agnesTestResult, setAgnesTestResult] = useState<{ ok?: boolean; error?: string } | null>(null);
@@ -2033,6 +2035,24 @@ function StudioApp() {
                     value={agnesSettings.baseUrl}
                     onChange={(e) => setAgnesSettings({ ...agnesSettings, baseUrl: e.target.value })}
                     placeholder="https://apihub.agnes-ai.com/v1"
+                    spellCheck={false}
+                  />
+                  <label className="api-key-modal-label">图像生成模型</label>
+                  <input
+                    type="text"
+                    className="api-key-input"
+                    value={agnesSettings.imageModel}
+                    onChange={(e) => setAgnesSettings({ ...agnesSettings, imageModel: e.target.value })}
+                    placeholder="agnes-image-2.1-flash"
+                    spellCheck={false}
+                  />
+                  <label className="api-key-modal-label">视频生成模型</label>
+                  <input
+                    type="text"
+                    className="api-key-input"
+                    value={agnesSettings.videoModel}
+                    onChange={(e) => setAgnesSettings({ ...agnesSettings, videoModel: e.target.value })}
+                    placeholder="agnes-video-v2.0"
                     spellCheck={false}
                   />
                   <button

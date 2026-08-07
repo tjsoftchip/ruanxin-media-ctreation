@@ -839,7 +839,9 @@ export function normalizeStoredSettings(value: unknown): StoredSettings {
     const a = agnesRaw as Record<string, unknown>;
     const apiKey = typeof a.apiKey === "string" ? a.apiKey.trim() : "";
     const baseUrl = typeof a.baseUrl === "string" && a.baseUrl.trim() ? a.baseUrl.trim() : "https://apihub.agnes-ai.com/v1";
-    if (apiKey || baseUrl) agnes = { apiKey, baseUrl };
+    const imageModel = typeof a.imageModel === "string" && a.imageModel.trim() ? a.imageModel.trim() : "agnes-image-2.1-flash";
+    const videoModel = typeof a.videoModel === "string" && a.videoModel.trim() ? a.videoModel.trim() : "agnes-video-v2.0";
+    if (apiKey || baseUrl) agnes = { apiKey, baseUrl, imageModel, videoModel };
   }
 
   let videobook: StoredSettings["videobook"];

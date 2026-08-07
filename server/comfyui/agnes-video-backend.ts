@@ -9,7 +9,8 @@ export class AgnesVideoBackend implements IVideoBackend {
   constructor(
     private apiKey: string,
     private baseUrl: string = "https://apihub.agnes-ai.com/v1",
-    private proxyUrl?: string
+    private proxyUrl?: string,
+    private model: string = "agnes-video-v2.0"
   ) {}
 
   async generateVideo(request: VideoGenRequest): Promise<VideoGenResult> {
@@ -23,7 +24,7 @@ export class AgnesVideoBackend implements IVideoBackend {
 
     // Build request body
     const body: Record<string, unknown> = {
-      model: "agnes-video-v2.0",
+      model: this.model,
       prompt,
       num_frames: numFrames,
       frame_rate: frameRate,
@@ -114,7 +115,7 @@ export class AgnesVideoBackend implements IVideoBackend {
         return {
           videoPath: outputPath,
           provider: this.name,
-          model: "agnes-video-v2.0",
+          model: this.model,
           durationSeconds: numFrames / frameRate,
         };
       }

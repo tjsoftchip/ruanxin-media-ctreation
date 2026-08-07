@@ -1,12 +1,14 @@
 import { mkdir, writeFile, unlink } from "node:fs/promises";
 import path from "node:path";
 import { TtsProvider, type VoiceDesignParams, type VoiceCloneParams, type SynthesizeParams, type SynthesizeSfxParams, type AudioResult } from "./types";
+import { fetchWithProxy } from "../proxy.js";
 
 export type MossTtsConfig = {
   baseUrl: string;
   model: string;
   /** MOSS-TTS expects server file paths for reference audio */
   audioCacheDir: string;
+  proxyUrl?: string;
 };
 
 function dataUrlToBuffer(dataUrl: string): { buffer: Buffer; mime: string } {
@@ -67,11 +69,11 @@ export class MossTtsProvider implements TtsProvider {
     }
 
     const url = await this.apiUrl();
-    const response = await fetch(url, {
+    const response = await fetchWithProxy(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
-    });
+    }, this.config.proxyUrl);
 
     if (!response.ok) {
       const text = await response.text();
@@ -156,11 +158,11 @@ export class MossTtsProvider implements TtsProvider {
       sigma_shift: sigmaShift ?? 5.0,
       seed: seed ?? 0,
     };
-    const response = await fetch(url, {
+    const response = await fetchWithProxy(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
-    });
+    }, this.config.proxyUrl);
     if (!response.ok) {
       const text = await response.text();
       throw new Error(`MOSS-SFX 请求失败 (HTTP ${response.status}): ${text.slice(0, 500)}`);

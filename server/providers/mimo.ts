@@ -1,4 +1,5 @@
 import { TtsProvider, type VoiceDesignParams, type VoiceCloneParams, type SynthesizeParams, type SynthesizeSfxParams, type AudioResult } from "./types";
+import { fetchWithProxy } from "../proxy.js";
 
 const MIMO_MODELS = {
   voiceDesign: "mimo-v2.5-tts-voicedesign",
@@ -8,6 +9,7 @@ const MIMO_MODELS = {
 export type MimoConfig = {
   apiKey: string;
   apiEndpoint: string;
+  proxyUrl?: string;
 };
 
 type MimoPayload = {
@@ -36,15 +38,15 @@ function extractAudioData(value: unknown): string | null {
   return typeof data === "string" && data.length > 0 ? data : null;
 }
 
-async function mimoFetch(endpoint: string, apiKey: string, payload: MimoPayload): Promise<AudioResult> {
-  const response = await fetch(endpoint, {
+async function mimoFetch(endpoint: string, apiKey: string, payload: MimoPayload, proxyUrl?: string): Promise<AudioResult> {
+  const response = await fetchWithProxy(endpoint, {
     method: "POST",
     headers: {
       "api-key": apiKey,
       "Content-Type": "application/json",
     },
     body: JSON.stringify(payload),
-  });
+  }, proxyUrl);
 
   if (!response.ok) {
     const text = await response.text();
@@ -90,7 +92,7 @@ export class MimoTtsProvider implements TtsProvider {
       audio: { format: "wav" },
     };
 
-    return mimoFetch(this.config.apiEndpoint, this.config.apiKey, payload);
+    return mimoFetch(this.config.apiEndpoint, this.config.apiKey, payload, this.config.proxyUrl);
   }
 
   async voiceClone(params: VoiceCloneParams): Promise<AudioResult> {
@@ -108,7 +110,7 @@ export class MimoTtsProvider implements TtsProvider {
       },
     };
 
-    return mimoFetch(this.config.apiEndpoint, this.config.apiKey, payload);
+    return mimoFetch(this.config.apiEndpoint, this.config.apiKey, payload, this.config.proxyUrl);
   }
 
   async synthesize(params: SynthesizeParams): Promise<AudioResult> {

@@ -193,12 +193,18 @@ export function registerSettingsRoutes(app: Express): void {
   app.put("/api/agnes/settings", async (req, res, next) => {
     try {
       const stored = await readStoredSettings();
-      const body = req.body as { apiKey?: string; baseUrl?: string };
+      const body = req.body as { apiKey?: string; baseUrl?: string; imageModel?: string; videoModel?: string };
       const agnes = {
         apiKey: typeof body.apiKey === "string" ? body.apiKey.trim() : "",
         baseUrl: typeof body.baseUrl === "string" && body.baseUrl.trim()
           ? body.baseUrl.trim()
           : "https://apihub.agnes-ai.com/v1",
+        imageModel: typeof body.imageModel === "string" && body.imageModel.trim()
+          ? body.imageModel.trim()
+          : "agnes-image-2.1-flash",
+        videoModel: typeof body.videoModel === "string" && body.videoModel.trim()
+          ? body.videoModel.trim()
+          : "agnes-video-v2.0",
       };
       const merged: StoredSettings = { ...stored, agnes };
       await mkdir(dataDir, { recursive: true });

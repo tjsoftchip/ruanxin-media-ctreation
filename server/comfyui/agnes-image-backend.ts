@@ -9,7 +9,8 @@ export class AgnesImageBackend implements IImageBackend {
   constructor(
     private apiKey: string,
     private baseUrl: string = "https://apihub.agnes-ai.com/v1",
-    private proxyUrl?: string
+    private proxyUrl?: string,
+    private model: string = "agnes-image-2.1-flash"
   ) {}
 
   async generateImage(request: ImageGenRequest): Promise<ImageGenResult> {
@@ -17,7 +18,7 @@ export class AgnesImageBackend implements IImageBackend {
     
     // Build request body
     const body: Record<string, unknown> = {
-      model: "agnes-image-2.1-flash",
+      model: this.model,
       prompt,
       size: (extra?.size as string) || "2K",
       ratio: (extra?.ratio as string) || "16:9",
@@ -113,7 +114,7 @@ export class AgnesImageBackend implements IImageBackend {
     return {
       imagePath,
       provider: this.name,
-      model: "agnes-image-2.1-flash",
+      model: this.model,
     };
   }
 

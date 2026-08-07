@@ -19,6 +19,10 @@ type StoredSettings = {
   apiKey?: string;
   apiEndpoint?: string;
   ttsProvider?: TtsProviderSettings;
+  proxy?: {
+    url: string;
+    applyTo: { llm: boolean; image: boolean; video: boolean; tts: boolean };
+  };
 };
 
 export function getDefaultTtsProviderSettings(): TtsProviderSettings {
@@ -42,7 +46,8 @@ export function createProvider(
       const baseUrl = ttsCfg.baseUrl || "http://localhost:8085";
       const model = ttsCfg.model || "moss-tts";
       const audioCacheDir = path.resolve(process.cwd(), "data", "audio", "moss-ref");
-      return new MossTtsProvider({ baseUrl, model, audioCacheDir });
+      const proxyUrl = settings.proxy?.url && settings.proxy?.applyTo?.tts ? settings.proxy.url : undefined;
+      return new MossTtsProvider({ baseUrl, model, audioCacheDir, proxyUrl });
     }
 
     case "mimo":
@@ -61,7 +66,8 @@ export function createProvider(
         throw new Error("MIMO_API_KEY 未配置。请在设置中配置 API Key。");
       }
 
-      return new MimoTtsProvider({ apiKey, apiEndpoint });
+      const proxyUrl = settings.proxy?.url && settings.proxy?.applyTo?.tts ? settings.proxy.url : undefined;
+      return new MimoTtsProvider({ apiKey, apiEndpoint, proxyUrl });
     }
   }
 }

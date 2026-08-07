@@ -18,6 +18,7 @@ export function createImageBackend(
       settings.agnes.apiKey,
       settings.agnes.baseUrl || "https://apihub.agnes-ai.com/v1",
       settings.proxy?.url && settings.proxy?.applyTo?.image ? settings.proxy.url : undefined,
+      settings.agnes.imageModel || "agnes-image-2.1-flash",
     );
   }
 
@@ -42,6 +43,7 @@ export function createVideoBackend(
       settings.agnes.apiKey,
       settings.agnes.baseUrl || "https://apihub.agnes-ai.com/v1",
       settings.proxy?.url && settings.proxy?.applyTo?.video ? settings.proxy.url : undefined,
+      settings.agnes.videoModel || "agnes-video-v2.0",
     );
   }
 

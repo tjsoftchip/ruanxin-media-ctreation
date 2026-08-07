@@ -94,6 +94,8 @@ export type StoredSettings = {
   agnes?: {
     apiKey?: string;
     baseUrl?: string;
+    imageModel?: string;
+    videoModel?: string;
   };
   videobook?: {
     backend?: "comfyui" | "agnes";
